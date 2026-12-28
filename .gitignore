@@ -1,0 +1,7 @@
+modelli-per-drive/
+*.zip
+*.pdf
+*.xlsx
+*.csv
+node_modules/
+.clasp.json

@@ -1,0 +1,496 @@
+/* Regole del gestionale FSL.
+   Lo stesso file gira nel sito (dati di prova) e nello script (Logica.gs): si modifica solo docs/logica.js,
+   poi "node test/copia.js" lo ricopia in apps-script/Logica.gs. Niente browser e niente Google qui dentro. */
+var FSL = (function () {
+  var TABELLE = {
+    convenzioni: ['id', 'codice', 'ente', 'tipo', 'inizio', 'fine', 'stato', 'prot', 'protData', 'file', 'fileId', 'tutor', 'autore', 'rinnovoDi', 'disattiva',
+      'sede', 'cf', 'ateco', 'merc', 'rapp', 'ruolo', 'natoA', 'natoIl', 'cfRapp', 'progetto', 'rev'],
+    progetti: ['id', 'convId', 'codice', 'titolo', 'modo', 'classi', 'as', 'studId', 'studenti', 'ore', 'inizio', 'fine', 'tutor', 'autore', 'tutorEst', 'mailEst', 'luogo',
+      'stato', 'prot', 'protData', 'file', 'fileId', 'link', 'pubId', 'concluso', 'rev'],
+    classi: ['id', 'nome', 'as', 'minimo', 'foglioId', 'archiviata', 'ripristinata'],
+    studenti: ['id', 'cognome', 'nome', 'orePrec'],
+    iscrizioni: ['id', 'studId', 'classeId', 'bocciato'],
+    ore: ['id', 'progId', 'studId', 'ore'],
+    utenti: ['email', 'nome', 'ruolo'],
+    repertorio: ['as', 'ente'],
+    storico: ['id', 'data', 'convId', 'chi', 'testo']
+  };
+  // Per ora solo la procedura di classe. Con false si riaccendono i progetti individuali (vanno aggiunti modello e scelta nel sito).
+  var SOLO_CLASSE = true;
+  var RUOLI = ['docente', 'gruppo', 'segreteria', 'consulta'];
+  var DATI_ENTE = ['sede', 'cf', 'ateco', 'merc', 'rapp', 'ruolo', 'natoA', 'natoIl', 'cfRapp', 'progetto'];
+  var DATI_PERSONALI = ['natoA', 'natoIl', 'cfRapp'];
+
+  function no(msg) { var e = new Error(msg); e.perUtente = true; throw e; }
+  function norm(s) { return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  // Toglie i caratteri di controllo e quelli che un foglio di calcolo leggerebbe come formula.
+  function pulisci(s, max) {
+    return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().replace(/^[=+@'\-\s]+/, '').slice(0, max || 200);
+  }
+  function eData(s) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return false;
+    var d = new Date(s + 'T00:00:00Z');
+    return !isNaN(d) && d.toISOString().slice(0, 10) === s;
+  }
+  function data(s, nome) { if (!eData(s)) no('Controlla la data: ' + nome + '.'); return s; }
+  function it(s) { return s ? s.split('-').reverse().join('/') : ''; }
+  function piu(s, giorni) { var d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + giorni); return d.toISOString().slice(0, 10); }
+  // Anno scolastico che contiene una data: dal 1 settembre al 31 agosto.
+  function annoScolastico(s) { var y = +s.slice(0, 4) - (+s.slice(5, 7) < 9 ? 1 : 0); return y + '/' + (y + 1); }
+  function asCartella(as) { return as.slice(0, 4) + '-' + as.slice(7); }
+  function perFile(s, max) { return norm(s).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, max || 40); }
+  function numero(v, min, max, nome) {
+    var n = Number(String(v == null ? '' : v).replace(',', '.'));
+    if (String(v == null ? '' : v).trim() === '' || !isFinite(n) || n < min || n > max) no(nome + ': serve un numero tra ' + min + ' e ' + max + '.');
+    return Math.round(n * 4) / 4;
+  }
+  function lista(s) { return String(s || '').split(',').filter(Boolean); }
+
+  function attiva(c, oggi) { return !c.disattiva && c.fine >= oggi; }
+  function trova(tab, id, cosa) { return tab.find(function (x) { return x.id === id; }) || no(cosa + ' non c’è più: ricarica la pagina.'); }
+  function stessaRev(x, d) { if (String(d.rev) !== String(x.rev)) no('Nel frattempo un’altra persona ha modificato questa scheda. Ricarica la pagina e riprova.'); }
+  function tocca(x) { x.rev = String((+x.rev || 0) + 1); }
+
+  function mio(x, u) { return x.autore === u.email; }
+  function staff(u) { return u.ruolo === 'gruppo' || u.ruolo === 'segreteria'; }
+  function puo(x, u) { return u.ruolo === 'gruppo' || (u.ruolo === 'docente' && mio(x, u)); }
+  function puoCaricare(x, u) { return staff(u) || (u.ruolo === 'docente' && mio(x, u)); }
+  function vedeProgetto(p, u) { return p.modo === 'classe' || u.ruolo !== 'docente' && u.ruolo !== 'consulta' || mio(p, u); }
+  function vedeClasse(db, id, u) {
+    return staff(u) || u.ruolo === 'docente' && db.progetti.some(function (p) { return mio(p, u) && p.modo === 'classe' && lista(p.classi).indexOf(id) >= 0; });
+  }
+  function serve(ok, msg) { if (!ok) no(msg || 'Il tuo profilo non permette questa operazione.'); }
+
+  function codiceConv(db, ente, inizio, id) {
+    var base = (perFile(ente, 32).toUpperCase() || 'ENTE') + '_' + inizio.slice(0, 4), c = base, i = 2;
+    while (db.convenzioni.some(function (x) { return x.id !== id && x.codice === c; })) c = base + '_' + i++;
+    return c;
+  }
+  function codiceProg(db, convId) {
+    var max = 0;
+    db.progetti.forEach(function (p) { if (p.convId === convId) max = Math.max(max, +p.codice.slice(2) || 0); });
+    return 'PF' + String(max + 1).padStart(2, '0');
+  }
+  function protocollo(db, d, oggi) {
+    var m = /^\s*(\d{1,7})(\/[UuEe])?\s*$/.exec(d.prot || '');
+    if (!m) no('Il protocollo va scritto così: 0001234/U.');
+    data(d.protData, 'data del protocollo');
+    if (d.protData > oggi) no('La data del protocollo non può essere futura.');
+    var p = m[1].padStart(7, '0') + (m[2] || '').toUpperCase(), n = +m[1], anno = d.protData.slice(0, 4);
+    db.convenzioni.concat(db.progetti).forEach(function (x) {
+      if (x.prot && parseInt(x.prot, 10) === n && x.protData.slice(0, 4) === anno) no('Il protocollo ' + p + ' è già usato per “' + (x.ente || x.titolo) + '”.');
+    });
+    return p;
+  }
+  // Riconosce il tipo dal contenuto, non dal nome del file.
+  function controllaFile(f, soloPdf) {
+    if (!f || !f.b64) no('Scegli il file da caricare.');
+    if (f.b64.length > 14e6) no('Il file supera i 10 MB: riduci la scansione e riprova.');
+    if (f.b64.slice(0, 5) === 'JVBER') return 'pdf';
+    if (!soloPdf && /\.p7m$/i.test(f.nome || '')) return 'p7m';
+    no(soloPdf ? 'Il file deve essere un PDF.' : 'Il file deve essere un PDF, oppure un .p7m con firma digitale.');
+  }
+
+  // Le ore fatte in un anno concluso con la bocciatura restano scritte, ma non entrano nel totale del triennio.
+  function conta(db, o) {
+    var p = db.progetti.find(function (x) { return x.id === o.progId; }), cl = lista(p && p.classi);
+    return !db.iscrizioni.some(function (i) { return i.studId === o.studId && i.bocciato && cl.indexOf(i.classeId) >= 0; });
+  }
+  function oreStudente(db, studId) {
+    var s = db.studenti.find(function (x) { return x.id === studId; });
+    return db.ore.reduce(function (t, o) { return o.studId === studId && conta(db, o) ? t + (+o.ore || 0) : t; }, +(s && s.orePrec) || 0);
+  }
+  function oreEscluse(db, studId) {
+    return db.ore.reduce(function (t, o) { return o.studId === studId && !conta(db, o) ? t + (+o.ore || 0) : t; }, 0);
+  }
+  // Ore fatte con una certa classe, che contino o no: servono a mostrare che cosa cambia segnando un bocciato.
+  function oreInClasse(db, studId, classeId) {
+    return db.ore.reduce(function (t, o) {
+      var p = db.progetti.find(function (x) { return x.id === o.progId; });
+      return o.studId === studId && p && lista(p.classi).indexOf(classeId) >= 0 ? t + (+o.ore || 0) : t;
+    }, 0);
+  }
+  function studentiDi(db, classeId) {
+    var ids = db.iscrizioni.filter(function (i) { return i.classeId === classeId; }).map(function (i) { return i.studId; });
+    return db.studenti.filter(function (s) { return ids.indexOf(s.id) >= 0; })
+      .sort(function (a, b) { return (a.cognome + ' ' + a.nome).localeCompare(b.cognome + ' ' + b.nome, 'it'); });
+  }
+
+  // Le quinte vanno in archivio il 31 luglio, a esami finiti. Una classe ripristinata a mano resta aperta altri 30 giorni.
+  function daArchiviare(k, oggi) {
+    return k.nome[0] === '5' && !k.archiviata && oggi >= k.as.slice(5) + '-07-31' && (!k.ripristinata || piu(k.ripristinata, 30) <= oggi);
+  }
+  function archiviaQuinte(db, oggi) {
+    var l = db.classi.filter(function (k) { return daArchiviare(k, oggi); });
+    l.forEach(function (k) { k.archiviata = oggi; k.ripristinata = ''; });
+    return l.map(function (k) { return k.id; });
+  }
+  function aperta(k) { if (k.archiviata) no('La ' + k.nome + ' ' + k.as + ' è in archivio: prima va ripristinata dal gruppo FSL.'); return k; }
+
+  // Quello che ciascuno può vedere. Il sito riceve solo questo.
+  function vista(db, u, oggi) {
+    var progetti = db.progetti.filter(function (p) { return vedeProgetto(p, u); }).map(function (p) {
+      var q = Object.assign({}, p, { classi: lista(p.classi), modifica: puo(p, u), carica: puoCaricare(p, u) }), s;
+      if (p.modo === 'ind') { s = db.studenti.find(function (x) { return x.id === p.studId; }); q.stud = s ? s.cognome + ' ' + s.nome : ''; }
+      q.oreInserite = db.ore.filter(function (o) { return o.progId === p.id; }).length;
+      delete q.fileId; delete q.pubId;
+      return q;
+    });
+    return {
+      utente: { email: u.email, nome: u.nome, ruolo: u.ruolo }, oggi: oggi, as: annoScolastico(oggi),
+      convenzioni: db.convenzioni.map(function (c) {
+        var q = Object.assign({}, c, { attiva: attiva(c, oggi), modifica: puo(c, u), carica: puoCaricare(c, u), vedeFile: puoCaricare(c, u) });
+        if (!puoCaricare(c, u)) DATI_PERSONALI.forEach(function (k) { delete q[k]; });
+        delete q.fileId;
+        return q;
+      }),
+      progetti: progetti,
+      classi: db.classi.map(function (k) {
+        var q = Object.assign({}, k, { quanti: db.iscrizioni.filter(function (i) { return i.classeId === k.id; }).length });
+        delete q.foglioId;
+        if (vedeClasse(db, k.id, u)) q.studenti = studentiDi(db, k.id).map(function (s) {
+          var i = db.iscrizioni.find(function (x) { return x.studId === s.id && x.classeId === k.id; });
+          return { id: s.id, cognome: s.cognome, nome: s.nome, orePrec: +s.orePrec || 0, totale: oreStudente(db, s.id), escluse: oreEscluse(db, s.id), oreClasse: oreInClasse(db, s.id, k.id), bocciato: !!i.bocciato };
+        });
+        return q;
+      }),
+      ore: db.ore.filter(function (o) { return progetti.some(function (p) { return p.id === o.progId && (staff(u) || p.modifica); }); }),
+      repertorio: db.repertorio,
+      storico: db.storico
+    };
+  }
+
+  function esegui(db, u, op, d, ctx) {
+    d = d || {};
+    var oggi = ctx.oggi, c, p, k, avviso = '', esito = {};
+    function log(convId, testo) { db.storico.push({ id: ctx.id(), data: oggi, convId: convId, chi: u.nome, testo: testo }); }
+    if (RUOLI.indexOf(u.ruolo) < 0) no('Il tuo profilo non è configurato: chiedi al referente FSL.');
+    if (['stato', 'file', 'tabella'].indexOf(op) < 0) serve(u.ruolo !== 'consulta');
+
+    var OP = {
+      stato: function () {},
+
+      convSalva: function () {
+        var nuova = !d.id, da = d.rinnovoDi && trova(db.convenzioni, d.rinnovoDi, 'La convenzione da rinnovare');
+        serve(u.ruolo === 'docente' || u.ruolo === 'gruppo');
+        if (nuova) c = { id: ctx.id(), stato: 'corso', autore: u.email, rinnovoDi: da ? da.id : '', disattiva: '', prot: '', protData: '', file: '', fileId: '', rev: '0' };
+        else { c = trova(db.convenzioni, d.id, 'La convenzione'); serve(puo(c, u)); stessaRev(c, d); if (c.stato !== 'corso') no('È già completa: riaprila prima di modificarla.'); }
+        var ente = pulisci(d.ente, 90), tutor = pulisci(d.tutor, 80);
+        if (!norm(ente)) no('Scrivi il nome dell’ente.');
+        if (!tutor) no('Scrivi il tutor di progetto.');
+        if (['ext', 'int', 'ente'].indexOf(d.tipo) < 0) no('Scegli il tipo di convenzione.');
+        data(d.inizio, 'inizio'); data(d.fine, 'fine');
+        if (d.fine <= d.inizio) no('La data di fine deve essere dopo la data di inizio.');
+        if (d.fine < oggi) no('Con queste date la convenzione risulta già scaduta.');
+        db.convenzioni.forEach(function (x) {
+          if (x.id !== c.id && x.id !== c.rinnovoDi && attiva(x, oggi) && x.tipo === d.tipo && norm(x.ente) === norm(ente))
+            no('Esiste già ' + x.codice + ', dello stesso tipo: ' + (x.stato === 'completa' ? 'è completa fino al ' + it(x.fine) : 'è in corso e la prepara ' + x.tutor) + '.');
+        });
+        DATI_ENTE.forEach(function (n) { c[n] = pulisci(d[n]); });
+        if (c.natoIl) data(c.natoIl, 'nascita del rappresentante');
+        c.ente = ente; c.tutor = tutor; c.tipo = d.tipo; c.inizio = d.inizio; c.fine = d.fine; c.codice = codiceConv(db, ente, d.inizio, c.id);
+        tocca(c);
+        if (nuova) db.convenzioni.push(c);
+        log(c.id, nuova ? (da ? 'Rinnovo di ' + da.codice + ' avviato' : 'Convenzione creata') : 'Dati modificati');
+        var as = annoScolastico(oggi), rep = db.repertorio.filter(function (r) { return r.as === as; });
+        if (rep.length && !rep.some(function (r) { return norm(r.ente) === norm(ente); })) avviso = ente + ' non è nel repertorio ' + as + ': senti il gruppo FSL prima di procedere.';
+        esito.id = c.id;
+      },
+      convElimina: function () {
+        c = trova(db.convenzioni, d.id, 'La convenzione'); serve(puo(c, u)); stessaRev(c, d);
+        if (c.stato !== 'corso') no('Una convenzione completa non si elimina: si disattiva.');
+        if (db.progetti.some(function (x) { return x.convId === c.id; })) no('Ci sono progetti collegati: elimina prima quelli.');
+        db.convenzioni.splice(db.convenzioni.indexOf(c), 1);
+        log(c.id, 'Convenzione ' + c.codice + ' eliminata');
+      },
+      convCarica: function () {
+        c = trova(db.convenzioni, d.id, 'La convenzione'); serve(puoCaricare(c, u)); stessaRev(c, d);
+        if (c.stato !== 'corso') no('La convenzione è già completa.');
+        if (!attiva(c, oggi)) no('La convenzione non è attiva.');
+        var est = controllaFile(d.file), prot = protocollo(db, d, oggi), nome = 'Convenzione_' + c.codice + '_prot-' + prot.replace('/', '-') + '.' + est;
+        var f = ctx.archivia({ cartelle: ['01 Convenzioni', c.codice], nome: nome, b64: d.file.b64, est: est });
+        c.stato = 'completa'; c.prot = prot; c.protData = d.protData; c.file = nome; c.fileId = f.id; tocca(c);
+        log(c.id, 'Convenzione caricata, Prot. ' + prot);
+        var v = c.rinnovoDi && db.convenzioni.find(function (x) { return x.id === c.rinnovoDi; });
+        if (v && attiva(v, oggi) && c.inizio <= oggi) { v.disattiva = oggi; tocca(v); log(v.id, 'Sostituita da ' + c.codice); }
+      },
+      convRiapri: function () {
+        c = trova(db.convenzioni, d.id, 'La convenzione'); serve(u.ruolo === 'gruppo'); stessaRev(c, d);
+        if (c.stato !== 'completa') no('La convenzione è già in corso.');
+        if (db.progetti.some(function (x) { return x.convId === c.id && x.stato === 'completa'; })) no('Ci sono progetti completi che riportano questo protocollo: riapri prima quelli.');
+        log(c.id, 'Riaperta per correzione (era Prot. ' + c.prot + ')');
+        c.stato = 'corso'; c.prot = c.protData = c.file = c.fileId = ''; tocca(c);
+      },
+      convProroga: function () {
+        c = trova(db.convenzioni, d.id, 'La convenzione'); serve(staff(u)); stessaRev(c, d);
+        if (c.stato !== 'completa' || c.disattiva) no('Si proroga solo una convenzione completa e non disattivata.');
+        data(d.fine, 'nuova scadenza');
+        if (d.fine <= c.fine || d.fine < oggi) no('La nuova scadenza deve essere dopo quella attuale e non già passata.');
+        var pr = protocollo(db, d, oggi);
+        c.fine = d.fine; tocca(c); log(c.id, 'Prorogata fino al ' + it(d.fine) + ', Prot. ' + pr + ' del ' + it(d.protData));
+      },
+      convDisattiva: function () {
+        c = trova(db.convenzioni, d.id, 'La convenzione'); serve(staff(u)); stessaRev(c, d);
+        c.disattiva = oggi; tocca(c); log(c.id, 'Disattivata');
+      },
+      convRiattiva: function () {
+        c = trova(db.convenzioni, d.id, 'La convenzione'); serve(staff(u)); stessaRev(c, d);
+        if (c.fine < oggi) no('È scaduta: serve una proroga o un rinnovo.');
+        if (db.convenzioni.some(function (x) { return x.id !== c.id && attiva(x, oggi) && x.tipo === c.tipo && norm(x.ente) === norm(c.ente); })) no('C’è già un’altra convenzione attiva dello stesso tipo con questo ente.');
+        c.disattiva = ''; tocca(c); log(c.id, 'Riattivata');
+      },
+
+      progSalva: function () {
+        var nuovo = !d.id;
+        serve(u.ruolo === 'docente' || u.ruolo === 'gruppo');
+        if (nuovo) p = { id: ctx.id(), convId: d.convId, stato: 'corso', autore: u.email, prot: '', protData: '', file: '', fileId: '', link: '', pubId: '', concluso: '', rev: '0' };
+        else { p = trova(db.progetti, d.id, 'Il progetto'); serve(puo(p, u)); stessaRev(p, d); if (p.stato !== 'corso') no('È già completo: riaprilo prima di modificarlo.'); }
+        c = trova(db.convenzioni, p.convId, 'La convenzione');
+        if (!attiva(c, oggi)) no('La convenzione non è attiva: serve un rinnovo.');
+        var titolo = pulisci(d.titolo, 120), tutor = pulisci(d.tutor, 80), ids = Array.isArray(d.classi) ? d.classi : [];
+        if (!titolo) no('Scrivi il titolo.');
+        if (!tutor) no('Scrivi il tutor di progetto.');
+        if (d.modo !== 'classe' && d.modo !== 'ind') no('Scegli il modello.');
+        if (d.modo === 'ind' && SOLO_CLASSE) no('Per ora il gestionale segue solo i progetti di classe.');
+        if (!ids.length) no('Scegli almeno una classe.');
+        if (d.modo === 'ind' && ids.length > 1) no('Un progetto individuale riguarda una sola classe.');
+        var cl = ids.map(function (i) { return aperta(trova(db.classi, i, 'La classe')); });
+        if (cl.some(function (x) { return x.as !== cl[0].as; })) no('Le classi devono essere dello stesso anno scolastico.');
+        data(d.inizio, 'inizio'); data(d.fine, 'fine');
+        if (d.fine < d.inizio) no('La fine è prima dell’inizio.');
+        if (d.inizio < c.inizio || d.fine > c.fine) no('Le date devono stare dentro la validità della convenzione (' + it(c.inizio) + ' - ' + it(c.fine) + ').');
+        if (annoScolastico(d.inizio) !== cl[0].as) no('Le classi scelte sono del ' + cl[0].as + ', ma il progetto inizia nel ' + annoScolastico(d.inizio) + '.');
+        var mail = pulisci(d.mailEst, 120);
+        if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) no('Controlla l’e-mail del tutor dell’ente.');
+        p.ore = String(numero(d.ore, 1, 400, 'Ore totali'));
+        p.studId = '';
+        if (d.modo === 'ind') {
+          var tr = studentiDi(db, ids[0]).filter(function (s) { return norm(s.cognome + ' ' + s.nome) === norm(d.stud) || norm(s.nome + ' ' + s.cognome) === norm(d.stud); });
+          if (tr.length !== 1) no(tr.length ? 'In ' + cl[0].nome + ' ci sono due studenti con questo nome: senti il gruppo FSL.' : 'In ' + cl[0].nome + ' non risulta questo studente: scrivi cognome e nome come sul registro.');
+          p.studId = tr[0].id; p.studenti = '1';
+        } else p.studenti = String(d.studenti ? Math.round(numero(d.studenti, 1, 400, 'Numero di studenti')) : cl.reduce(function (n, x) { return n + studentiDi(db, x.id).length; }, 0) || '');
+        p.titolo = titolo; p.modo = d.modo; p.classi = ids.join(','); p.as = cl[0].as; p.inizio = d.inizio; p.fine = d.fine; p.tutor = tutor;
+        p.tutorEst = pulisci(d.tutorEst, 80); p.mailEst = mail; p.luogo = pulisci(d.luogo);
+        // Le ore già inserite per chi non è più nel progetto non devono restare nel conto.
+        db.ore = db.ore.filter(function (o) { return o.progId !== p.id || iscritti(p).indexOf(o.studId) >= 0 && +o.ore <= +p.ore; });
+        tocca(p);
+        if (nuovo) { p.codice = codiceProg(db, c.id); db.progetti.push(p); }
+        log(c.id, 'Progetto ' + p.codice + (p.modo === 'classe' ? ' “' + p.titolo + '”' : ' individuale') + (nuovo ? ' creato' : ' modificato'));
+        esito.id = p.id;
+      },
+      progElimina: function () {
+        p = trova(db.progetti, d.id, 'Il progetto'); serve(puo(p, u)); stessaRev(p, d);
+        if (p.stato !== 'corso') no('Un progetto completo non si elimina: si conclude.');
+        if (db.ore.some(function (o) { return o.progId === p.id; })) no('Ci sono ore già inserite per questo progetto.');
+        db.progetti.splice(db.progetti.indexOf(p), 1);
+        log(p.convId, 'Progetto ' + p.codice + ' eliminato');
+      },
+      progCarica: function () {
+        p = trova(db.progetti, d.id, 'Il progetto'); serve(puoCaricare(p, u)); stessaRev(p, d);
+        c = trova(db.convenzioni, p.convId, 'La convenzione');
+        if (p.stato !== 'corso') no('Il progetto è già completo.');
+        if (c.stato !== 'completa' || !attiva(c, oggi)) no('Prima serve la convenzione completa e attiva: il progetto ne riporta il protocollo.');
+        var classe = p.modo === 'classe', est = controllaFile(d.file, classe), prot = protocollo(db, d, oggi), as = asCartella(p.as);
+        var nomi = lista(p.classi).map(function (i) { return trova(db.classi, i, 'La classe').nome; }).join('-'), base = p.codice + '_' + as + '_' + perFile(nomi).toUpperCase();
+        var nome = 'Progetto_' + c.codice + '_' + base + '_prot-' + prot.replace('/', '-') + '.' + est;
+        var f = ctx.archivia({
+          cartelle: classe ? ['01 Convenzioni', c.codice, base + '_' + perFile(p.titolo)] : ['03 Riservato', 'Progetti individuali', as, c.codice],
+          nome: nome, b64: d.file.b64, est: est
+        });
+        p.stato = 'completa'; p.prot = prot; p.protData = d.protData; p.file = nome; p.fileId = f.id; tocca(p);
+        log(c.id, 'Progetto ' + p.codice + ' caricato, Prot. ' + prot);
+      },
+      // La copia per le famiglie è un file a parte, senza firme: la firma digitale contiene il codice fiscale di chi firma.
+      progPubblica: function () {
+        p = trova(db.progetti, d.id, 'Il progetto'); serve(puoCaricare(p, u)); stessaRev(p, d);
+        c = trova(db.convenzioni, p.convId, 'La convenzione');
+        if (p.modo !== 'classe') no('Un progetto individuale contiene i dati dello studente: non può avere un link pubblico.');
+        if (p.stato !== 'completa' || p.concluso) no('Il link si crea quando il progetto è completo di firme e protocollo.');
+        controllaFile(d.file, true);
+        if (d.controllato !== true) no('Conferma di aver controllato il file: chiunque abbia il link potrà leggerlo.');
+        if (ctx.contiene(d.file.b64, '/ByteRange')) no('Questo PDF è firmato digitalmente e la firma contiene il codice fiscale di chi ha firmato. Carica il PDF esportato da Word prima delle firme.');
+        var pub = ctx.pubblica({ nome: 'Progetto_formativo_' + p.codice + '_' + perFile(p.titolo) + '_' + asCartella(p.as) + '.pdf', b64: d.file.b64 });
+        if (!pub) no('Il dominio della scuola non permette link pubblici: allega il PDF alla comunicazione sul registro.');
+        if (p.pubId) ctx.ritira(p.pubId);
+        p.link = pub.url; p.pubId = pub.id; tocca(p); log(c.id, 'Progetto ' + p.codice + ': creato il link per le famiglie');
+      },
+      progRitira: function () {
+        p = trova(db.progetti, d.id, 'Il progetto'); serve(puoCaricare(p, u)); stessaRev(p, d);
+        if (!p.pubId) no('Non c’è un link pubblico da ritirare.');
+        ctx.ritira(p.pubId); p.link = p.pubId = ''; tocca(p); log(p.convId, 'Progetto ' + p.codice + ': link per le famiglie ritirato');
+      },
+      progRiapri: function () {
+        p = trova(db.progetti, d.id, 'Il progetto'); serve(puo(p, u)); stessaRev(p, d);
+        if (p.stato !== 'completa' || p.concluso) no('Si riapre solo un progetto completo e non concluso.');
+        if (p.pubId) ctx.ritira(p.pubId);
+        log(p.convId, 'Progetto ' + p.codice + ' riaperto per correzione (era Prot. ' + p.prot + ')' + (p.pubId ? ', link pubblico ritirato' : ''));
+        p.stato = 'corso'; p.prot = p.protData = p.file = p.fileId = p.link = p.pubId = ''; tocca(p);
+      },
+      progConcludi: function () {
+        p = trova(db.progetti, d.id, 'Il progetto'); serve(puo(p, u)); stessaRev(p, d);
+        if (p.stato !== 'completa' || p.concluso) no('Si conclude solo un progetto completo.');
+        if (p.fine > oggi) no('Le attività finiscono il ' + it(p.fine) + ': si conclude dopo quella data.');
+        if (!db.ore.some(function (o) { return o.progId === p.id; })) no('Prima inserisci le ore degli studenti.');
+        p.concluso = oggi; tocca(p); log(p.convId, 'Progetto ' + p.codice + ' concluso');
+      },
+
+      oreSalva: function () {
+        p = trova(db.progetti, d.id, 'Il progetto'); serve(puo(p, u)); stessaRev(p, d);
+        if (p.stato !== 'completa') no('Le ore si inseriscono quando il progetto è completo di firma e protocollo.');
+        if (p.inizio > oggi) no('Il progetto non è ancora iniziato.');
+        if (lista(p.classi).every(function (i) { return trova(db.classi, i, 'La classe').archiviata; })) aperta(trova(db.classi, lista(p.classi)[0], 'La classe'));
+        var amm = iscritti(p);
+        (d.righe || []).forEach(function (r) {
+          if (amm.indexOf(r.studId) < 0) no('Uno studente non fa parte di questo progetto: ricarica la pagina.');
+          var gia = db.ore.find(function (o) { return o.progId === p.id && o.studId === r.studId; });
+          if (String(r.ore).trim() === '') { if (gia) db.ore.splice(db.ore.indexOf(gia), 1); return; }
+          var n = String(numero(r.ore, 0, +p.ore, 'Ore per studente'));
+          if (gia) gia.ore = n; else db.ore.push({ id: ctx.id(), progId: p.id, studId: r.studId, ore: n });
+        });
+        tocca(p); log(p.convId, 'Ore del progetto ' + p.codice + ' aggiornate');
+        esito.fogli = lista(p.classi);
+      },
+
+      classeSalva: function () {
+        serve(staff(u));
+        var nome = pulisci(d.nome, 12).toUpperCase().replace(/\s+/g, ''), min = Math.round(numero(d.minimo, 0, 400, 'Ore minime'));
+        if (!/^[1-5][A-Z0-9]+$/.test(nome)) no('Il nome della classe va scritto così: 4E.');
+        if (!/^\d{4}\/\d{4}$/.test(d.as || '') || +d.as.slice(5) !== +d.as.slice(0, 4) + 1) no('L’anno scolastico va scritto così: 2026/2027.');
+        if (db.classi.some(function (x) { return x.id !== d.id && x.nome === nome && x.as === d.as; })) no('La ' + nome + ' del ' + d.as + ' c’è già.');
+        if (d.id) {
+          k = aperta(trova(db.classi, d.id, 'La classe'));
+          if (k.as !== d.as && db.progetti.some(function (x) { return lista(x.classi).indexOf(k.id) >= 0; })) no('La classe ha già dei progetti: l’anno scolastico non si cambia.');
+        } else { k = { id: ctx.id(), foglioId: '', archiviata: '', ripristinata: '' }; db.classi.push(k); }
+        k.nome = nome; k.as = d.as; k.minimo = String(min);
+        var ripresi = aggiungi(k, d.nuovi);
+        if (ripresi.length) avviso = 'Già presenti nel registro e ripresi con le loro ore: ' + ripresi.join(', ') + '. Se è un caso di omonimia, avvisa il gruppo FSL.';
+        esito.id = k.id; esito.fogli = [k.id];
+      },
+      classeTogli: function () {
+        serve(staff(u)); k = aperta(trova(db.classi, d.id, 'La classe'));
+        var isc = db.iscrizioni.find(function (i) { return i.classeId === k.id && i.studId === d.studId; }) || no('Lo studente non è più in questa classe.');
+        if (db.ore.some(function (o) { return o.studId === d.studId && db.progetti.some(function (x) { return x.id === o.progId && lista(x.classi).indexOf(k.id) >= 0; }); })) no('Ha già ore registrate con questa classe: non si può togliere.');
+        if (db.progetti.some(function (x) { return x.studId === d.studId && x.classi === k.id; })) no('Ha un progetto individuale con questa classe.');
+        db.iscrizioni.splice(db.iscrizioni.indexOf(isc), 1);
+        if (!db.iscrizioni.some(function (i) { return i.studId === d.studId; }) && !db.ore.some(function (o) { return o.studId === d.studId; }))
+          db.studenti = db.studenti.filter(function (s) { return s.id !== d.studId; });
+        esito.fogli = [k.id];
+      },
+      orePrec: function () {
+        serve(staff(u)); k = aperta(trova(db.classi, d.id, 'La classe'));
+        (d.righe || []).forEach(function (r) {
+          var s = studentiDi(db, k.id).find(function (x) { return x.id === r.studId; }) || no('Uno studente non è più in questa classe.');
+          s.orePrec = String(numero(r.ore === '' ? 0 : r.ore, 0, 600, 'Ore precedenti'));
+        });
+        esito.fogli = [k.id];
+      },
+      // Segna chi è stato bocciato e, se si sa già, lo iscrive nella classe che ripete.
+      bocciatiSalva: function () {
+        serve(staff(u)); k = trova(db.classi, d.id, 'La classe');
+        var y = +k.as.slice(5), as = y + '/' + (y + 1), fogli = [k.id];
+        (d.righe || []).forEach(function (r) {
+          var i = db.iscrizioni.find(function (x) { return x.studId === r.studId && x.classeId === k.id; }) || no('Uno studente non è più in questa classe.');
+          i.bocciato = r.bocciato ? i.bocciato || oggi : '';
+          db.iscrizioni.forEach(function (x) { if (x.studId === r.studId && fogli.indexOf(x.classeId) < 0) fogli.push(x.classeId); });
+          var nome = pulisci(r.nuova, 12).toUpperCase().replace(/\s+/g, '');
+          if (!r.bocciato || !nome) return;
+          if (!/^[1-5][A-Z0-9]+$/.test(nome) || nome[0] !== k.nome[0]) no('Chi ripete resta in ' + k.nome[0] + 'ª: scrivi per esempio ' + k.nome + '.');
+          var n = db.classi.find(function (x) { return x.nome === nome && x.as === as; });
+          if (!n) { n = { id: ctx.id(), nome: nome, as: as, minimo: k.minimo, foglioId: '', archiviata: '', ripristinata: '' }; db.classi.push(n); }
+          var gia = db.iscrizioni.find(function (x) { return x.studId === r.studId && db.classi.some(function (z) { return z.id === x.classeId && z.as === as; }); });
+          if (gia && gia.classeId !== n.id) {
+            if (oreInClasse(db, r.studId, gia.classeId)) no('Uno studente ha già ore nel ' + as + ' con un’altra classe: correggi prima quelle.');
+            gia.classeId = n.id;
+          } else if (!gia) db.iscrizioni.push({ id: ctx.id(), studId: r.studId, classeId: n.id, bocciato: '' });
+          if (fogli.indexOf(n.id) < 0) fogli.push(n.id);
+        });
+        esito.fogli = fogli;
+      },
+      classePassaggio: function () {
+        serve(staff(u)); k = trova(db.classi, d.id, 'La classe');
+        var anno = +k.nome[0], y = +k.as.slice(5), as = y + '/' + (y + 1), nome = (anno + 1) + k.nome.slice(1);
+        if (anno >= 5) no('Le quinte non passano: la classe resta nell’archivio.');
+        if (!d.studenti || !d.studenti.length) no('Scegli chi passa nella nuova classe.');
+        var n = db.classi.find(function (x) { return x.nome === nome && x.as === as; });
+        if (!n) { n = { id: ctx.id(), nome: nome, as: as, minimo: k.minimo, foglioId: '', archiviata: '', ripristinata: '' }; db.classi.push(n); }
+        var qui = studentiDi(db, k.id).map(function (s) { return s.id; });
+        d.studenti.forEach(function (id) {
+          if (qui.indexOf(id) < 0) no('Uno studente non è più in questa classe.');
+          if (db.iscrizioni.some(function (i) { return i.studId === id && i.classeId === k.id && i.bocciato; })) no('Uno degli studenti scelti è segnato come bocciato.');
+          if (!inAnno(id, as)) db.iscrizioni.push({ id: ctx.id(), studId: id, classeId: n.id, bocciato: '' });
+        });
+        esito.id = n.id; esito.fogli = [n.id];
+      },
+
+      // L'archiviazione è automatica; a mano serve solo per anticiparla.
+      classeArchivia: function () {
+        serve(staff(u)); k = aperta(trova(db.classi, d.id, 'La classe'));
+        if (k.nome[0] !== '5') no('Si archiviano solo le quinte: le altre classi passano all’anno dopo.');
+        k.archiviata = oggi; k.ripristinata = ''; esito.id = k.id; esito.sposta = [k.id];
+      },
+      classeRipristina: function () {
+        serve(u.ruolo === 'gruppo'); k = trova(db.classi, d.id, 'La classe');
+        if (!k.archiviata) no('La classe non è in archivio.');
+        k.archiviata = ''; k.ripristinata = oggi; esito.id = k.id; esito.sposta = [k.id];
+      },
+
+      tabella: function () { serve(vedeClasse(db, d.id, u)); esito.righe = tabellaClasse(db, d.id); },
+      file: function () {
+        var x, ok;
+        if (d.tipo === 'conv') { x = trova(db.convenzioni, d.id, 'La convenzione'); ok = puoCaricare(x, u); }
+        else { x = trova(db.progetti, d.id, 'Il progetto'); ok = vedeProgetto(x, u); }
+        serve(ok); if (!x.fileId) no('Non c’è ancora un file caricato.');
+        esito = { nome: x.file, b64: ctx.leggi(x.fileId) };
+      }
+    };
+    function iscritti(p) {
+      if (p.modo === 'ind') return [p.studId];
+      return lista(p.classi).reduce(function (t, id) { return t.concat(studentiDi(db, id).map(function (s) { return s.id; })); }, []);
+    }
+    function inAnno(studId, as) {
+      return db.iscrizioni.some(function (i) { return i.studId === studId && db.classi.some(function (x) { return x.id === i.classeId && x.as === as; }); });
+    }
+    // Elenco incollato: una riga per studente, "Cognome Nome", "Cognome; Nome" oppure colonne copiate da un foglio.
+    function aggiungi(k, testo) {
+      var ripresi = [];
+      String(testo || '').split(/\r?\n/).forEach(function (riga) {
+        riga = riga.replace(/^\s*\d+[.)\s]+/, '').trim();
+        if (!riga) return;
+        var a = riga.split(/\s*[;\t,]\s*/), cog, nom;
+        if (a.length < 2) { a = riga.split(/\s+/); if (a.length > 2) no('“' + pulisci(riga, 60) + '”: non capisco dove finisce il cognome. Scrivi “Cognome; Nome”.'); }
+        cog = pulisci(a[0], 60); nom = pulisci(a[1], 60);
+        if (!cog || !nom) no('“' + pulisci(riga, 60) + '”: servono cognome e nome.');
+        var chiave = norm(cog + '|' + nom);
+        if (studentiDi(db, k.id).some(function (s) { return norm(s.cognome + '|' + s.nome) === chiave; })) return;
+        var gia = db.studenti.filter(function (s) { return norm(s.cognome + '|' + s.nome) === chiave && !inAnno(s.id, k.as); })[0];
+        if (gia) ripresi.push(cog + ' ' + nom);
+        else { gia = { id: ctx.id(), cognome: cog, nome: nom, orePrec: '0' }; db.studenti.push(gia); }
+        db.iscrizioni.push({ id: ctx.id(), studId: gia.id, classeId: k.id, bocciato: '' });
+      });
+      return ripresi;
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(OP, op)) no('Operazione sconosciuta.');
+    OP[op]();
+    if (op === 'file' || op === 'tabella') return esito;
+    esito.avviso = avviso;
+    esito.vista = vista(db, u, oggi);
+    return esito;
+  }
+
+  // Tabella delle ore di una classe: la usano il foglio nel Drive e l'esportazione dal sito.
+  function tabellaClasse(db, classeId) {
+    var k = db.classi.find(function (x) { return x.id === classeId; });
+    var st = studentiDi(db, classeId), pr = db.progetti.filter(function (p) { return lista(p.classi).indexOf(classeId) >= 0 && db.ore.some(function (o) { return o.progId === p.id; }); });
+    var righe = [['Cognome', 'Nome', 'Ore anni precedenti'].concat(pr.map(function (p) { return p.modo === 'ind' ? 'Progetti individuali ' + p.codice : p.titolo; }), ['Totale triennio', 'Mancano al minimo', 'Note'])];
+    st.forEach(function (s) {
+      var di = pr.map(function (p) { var o = db.ore.find(function (x) { return x.progId === p.id && x.studId === s.id; }); return o ? +o.ore : ''; });
+      var bocc = db.iscrizioni.some(function (i) { return i.studId === s.id && i.classeId === classeId && i.bocciato; });
+      var tot = oreStudente(db, s.id), qui = bocc ? 0 : di.reduce(function (t, n) { return t + (+n || 0); }, 0);
+      righe.push([s.cognome, s.nome, tot - qui].concat(di, [tot, Math.max(0, (+k.minimo || 0) - tot), bocc ? 'Bocciato: ore dell’anno non conteggiate' : '']));
+    });
+    return righe;
+  }
+
+  return { TABELLE: TABELLE, RUOLI: RUOLI, esegui: esegui, archiviaQuinte: archiviaQuinte, tabellaClasse: tabellaClasse, norm: norm, it: it, piu: piu, annoScolastico: annoScolastico, asCartella: asCartella, attiva: attiva, perFile: perFile };
+})();

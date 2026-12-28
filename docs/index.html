@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>FSL Istituto</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>FSL Istituto <small id="prova" hidden>dati di prova</small></h1>
+  <nav id="nav" aria-label="Sezioni" hidden>
+    <button data-vai="conv">Convenzioni</button>
+    <button data-vai="classi">Classi e ore</button>
+    <button data-vai="bocciati" id="nav-bocciati">Correggi bocciati</button>
+  </nav>
+  <div id="chi"></div>
+</header>
+<main id="app"></main>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" hidden></div>
+<noscript>Il gestionale ha bisogno di JavaScript.</noscript>
+<script src="config.js"></script>
+<script src="logica.js"></script>
+<script src="word.js"></script>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
