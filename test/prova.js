@@ -3,6 +3,11 @@ const fs = require('fs'), path = require('path'), vm = require('vm'), crypto = r
 const r = path.join(__dirname, '..'), leggi = f => fs.readFileSync(path.join(r, f), 'utf8');
 assert.equal(leggi('docs/logica.js'), leggi('apps-script/Logica.gs'), 'Logica.gs non è aggiornata: node test/copia.js');
 
+// Ogni servizio Google usato dallo script deve avere la sua autorizzazione nel manifest.
+const permessi = JSON.parse(leggi('apps-script/appsscript.json')).oauthScopes.map(x => x.split('/auth/')[1]), codice = leggi('apps-script/Codice.gs');
+[['DriveApp.', 'drive'], ['SpreadsheetApp.', 'spreadsheets'], ['MailApp.', 'script.send_mail'], ['ScriptApp.', 'script.scriptapp'], ['Session.getEffectiveUser', 'userinfo.email'], ['UrlFetchApp.', 'script.external_request']]
+  .forEach(([uso, serve]) => assert(!codice.includes(uso) || permessi.includes(serve), 'manca l’autorizzazione ' + serve));
+
 /* Google finto, quanto basta allo script */
 let n = 0, bloccaLink = false; const nodi = {}, posta = [];
 const cart = (nome, su) => { const o = { id: 'd' + n++, nome, su, kids: [], getId: () => o.id, getUrl: () => 'u/' + o.id, isTrashed: () => !!o.cestino,
