@@ -1,2 +1,5 @@
 // Indirizzo dello script (finisce con /exec). Vuoto = dati di prova, che restano nel browser.
-window.FSL_CONFIG = { API_URL: '' };
+// Aggiungendo ?prova all'indirizzo del sito si usano sempre i dati inventati.
+window.FSL_CONFIG = {
+  API_URL: location.search === '?prova' ? '' : 'https://script.google.com/macros/s/AKfycbwjz2hyoKk1bhyiyPOXeIWjSLLZ2x91mudlhDsjmPhTPFHqWnMkfkxIvs3eS2IL2aI/exec'
+};
