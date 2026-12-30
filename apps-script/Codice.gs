@@ -87,8 +87,44 @@ function rispondi_(q) {
     return r;
   } finally { L.releaseLock(); }
 }
-function utente_(db, email) {
-  return db.utenti.find(function (x) { return x.email.trim().toLowerCase() === email; }) || no_('Non sei più tra gli utenti abilitati.', true);
+function utente_(db, email) { return cercaUtente_(db, email) || no_('Non sei più tra gli utenti abilitati.', true); }
+// Vale prima la scheda "utenti"; chi non c'è, se è nel gruppo mail dei docenti, entra con il ruolo docente.
+function cercaUtente_(db, email) {
+  return db.utenti.find(function (x) { return x.email.trim().toLowerCase() === email; }) ||
+    (nelGruppo_(email) ? { email: email, nome: nomeDa_(email), ruolo: 'docente' } : null);
+}
+
+/* ---------- accesso di tutti i docenti: spento finché qualcuno non esegue apriAiDocenti() ---------- */
+var GRUPPO = 'docenti@' + DOMINIO;
+function apriAiDocenti() {
+  if (!provaGruppo()) throw new Error('Il gruppo non si può leggere: accesso non aperto.');
+  PropertiesService.getScriptProperties().setProperty('GRUPPO_DOCENTI', GRUPPO); console.log('Ora possono entrare tutti i membri di ' + GRUPPO + '.');
+}
+function chiudiAiDocenti() { PropertiesService.getScriptProperties().deleteProperty('GRUPPO_DOCENTI'); console.log('Entra solo chi è nella scheda utenti.'); }
+// Controlla soltanto: non cambia chi può entrare.
+function provaGruppo() {
+  try {
+    var g = GroupsApp.getGroupByEmail(GRUPPO), n = g.getUsers().length, sotto = g.getGroups().length;
+    console.log('FUNZIONA. Il gruppo ' + GRUPPO + ' si legge: ' + n + ' membri diretti, ' + sotto + ' gruppi al suo interno.');
+    return true;
+  } catch (x) { console.log('NON FUNZIONA. Questo account non può leggere i membri di ' + GRUPPO + ': ' + x.message); return false; }
+}
+// L'esito vale sei ore: chi esce dal gruppo perde l'accesso al massimo dopo quel tempo.
+function nelGruppo_(email) {
+  var ind = PropertiesService.getScriptProperties().getProperty('GRUPPO_DOCENTI'); if (!ind) return false;
+  var C = CacheService.getScriptCache(), k = 'g:' + ind + ':' + email, v = C.get(k);
+  if (v) return v === 'si';
+  try {
+    var g = GroupsApp.getGroupByEmail(ind);
+    // hasUser guarda solo i membri diretti, quindi si controllano anche i gruppi contenuti nel gruppo.
+    var ok = g.hasUser(email) || g.getGroups().some(function (s) { return s.hasUser(email); });
+    C.put(k, ok ? 'si' : 'no', ok ? 21600 : 600);
+    return ok;
+  } catch (x) { console.error('Gruppo docenti non leggibile: ' + x); return false; }
+}
+// Gli indirizzi della scuola sono cognome.nome.
+function nomeDa_(email) {
+  return email.split('@')[0].split('.').reverse().map(function (p) { return p.charAt(0).toUpperCase() + p.slice(1); }).join(' ');
 }
 
 /* ---------- accesso: codice via e-mail, poi un gettone firmato ---------- */
@@ -98,7 +134,7 @@ function mandaCodice_(email) {
   if (n >= 3) no_('Hai già chiesto tre codici: aspetta dieci minuti.');
   C.put('n:' + email, String(n + 1), 600);
   // La risposta è la stessa anche per chi non è abilitato: il sito non rivela l'elenco degli utenti.
-  if (leggi_(['utenti']).db.utenti.some(function (x) { return x.email.trim().toLowerCase() === email; })) {
+  if (cercaUtente_(leggi_(['utenti']).db, email)) {
     var h = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + segreto_()), v = 0;
     for (var i = 0; i < 6; i++) v = (v * 256 + (h[i] & 255)) % 1000000;
     var cod = ('000000' + v).slice(-6);

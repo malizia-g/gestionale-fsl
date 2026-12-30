@@ -30,6 +30,10 @@ Per passare al Drive condiviso: scrivi il suo ID in `RADICE`, in cima a `Codice.
 | `segreteria` | Apre i documenti in corso, carica i PDF protocollati, registra proroghe, gestisce classi e bocciati |
 | `consulta` | Legge soltanto, senza nomi di studenti |
 
+## Accesso di tutti i docenti
+
+Di partenza entra solo chi è nella scheda `utenti`. Con `apriAiDocenti` entrano anche i membri del gruppo mail `docenti`, con il ruolo `docente`; la scheda `utenti` serve allora solo per chi ha un ruolo diverso. `chiudiAiDocenti` torna alla situazione di partenza. `provaGruppo` controlla che l'account dello script possa leggere i membri, senza aprire nulla.
+
 ## Come funziona
 
 - **Accesso.** Si scrive l'e-mail della scuola e arriva un codice di 6 cifre. L'accesso dura 30 giorni; per toglierlo a qualcuno si cancella la sua riga in `utenti`.

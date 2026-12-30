@@ -5,11 +5,11 @@ assert.equal(leggi('docs/logica.js'), leggi('apps-script/Logica.gs'), 'Logica.gs
 
 // Ogni servizio Google usato dallo script deve avere la sua autorizzazione nel manifest.
 const permessi = JSON.parse(leggi('apps-script/appsscript.json')).oauthScopes.map(x => x.split('/auth/')[1]), codice = leggi('apps-script/Codice.gs');
-[['DriveApp.', 'drive'], ['DocumentApp.', 'documents'], ['SpreadsheetApp.', 'spreadsheets'], ['MailApp.', 'script.send_mail'], ['ScriptApp.', 'script.scriptapp'], ['Session.getEffectiveUser', 'userinfo.email'], ['UrlFetchApp.', 'script.external_request']]
+[['DriveApp.', 'drive'], ['DocumentApp.', 'documents'], ['GroupsApp.', 'groups'], ['SpreadsheetApp.', 'spreadsheets'], ['MailApp.', 'script.send_mail'], ['ScriptApp.', 'script.scriptapp'], ['Session.getEffectiveUser', 'userinfo.email'], ['UrlFetchApp.', 'script.external_request']]
   .forEach(([uso, serve]) => assert(!codice.includes(uso) || permessi.includes(serve), 'manca l’autorizzazione ' + serve));
 
 /* Google finto, quanto basta allo script */
-let n = 0, bloccaLink = false; const nodi = {}, posta = [];
+let n = 0, bloccaLink = false, gruppo = null; const nodi = {}, posta = [];
 const cart = (nome, su) => { const o = { id: 'd' + n++, nome, su, kids: [], getId: () => o.id, getUrl: () => 'u/' + o.id, isTrashed: () => !!o.cestino,
   getFoldersByName: x => iter(o.kids.filter(k => k.kids && k.nome === x)), getFilesByName: x => iter(o.kids.filter(k => !k.kids && k.nome === x)),
   createFolder: x => cart(x, o), setName: x => { o.nome = x; }, createFile: b => file(b.nome, b.byte, o), getFiles: () => iter(o.kids.filter(k => !k.kids)), getFolders: () => iter(o.kids.filter(k => k.kids)), setTrashed: x => { o.cestino = x; }, moveTo: d => { o.su.kids.splice(o.su.kids.indexOf(o), 1); d.kids.push(o); o.su = d; } }; nodi[o.id] = o; su?.kids.push(o); return o; };
@@ -33,6 +33,7 @@ const G = vm.createContext({ console: { log() {}, warn() {}, error: (...a) => co
   CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
   LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) }, Session: { getEffectiveUser: () => ({ getEmail: () => 'capo@iisgalvanimi.edu.it' }) }, MailApp: { sendEmail: m => posta.push(m) },
   DriveApp: { getFolderById: i => nodi[i], getFileById: i => nodi[i], createFolder: x => cart(x, root), getRootFolder: () => root, Access: { ANYONE_WITH_LINK: 'LINK', PRIVATE: 'PRIVATE' }, Permission: {} },
+  GroupsApp: { getGroupByEmail: i => { if (!gruppo) throw new Error('permesso negato'); const g = (m, s = []) => ({ hasUser: e => m.includes(e), getUsers: () => m, getGroups: () => s }); return g(gruppo, [g(['sostituti.ada@iisgalvanimi.edu.it'])]); } },
   DocumentApp: { openById: i => { const o = nodi[i]; assert(o && !o.cestino && o.testo != null, 'documento non apribile'); return { getBody: () => ({ getText: () => o.testo, replaceText: (r, t) => { o.testo = o.testo.replace(new RegExp(r, 'g'), () => t); } }), saveAndClose() {} }; } },
   SpreadsheetApp: { create: x => { const f = file(x, null, root); return libro(f.id); }, openById: i => fogli[i], flush() {} },
   ContentService: { createTextOutput: t => ({ t, setMimeType() { return this; } }), MimeType: {} },
@@ -68,6 +69,18 @@ assert(manda({ op: 'stato', gettone: 'falso.falso' }).esci);
 assert(manda({ op: 'stato', gettone: gett[doc].slice(0, -2) + 'xx' }).esci, 'firma manomessa');
 manda({ op: 'codice', email: con }); posta.pop(); for (let i = 0; i < 5; i++) assert(!manda({ op: 'entra', email: con, codice: '000000x' }).ok);
 assert.match(manda({ op: 'entra', email: con, codice: cache['c:' + con] }).errore, /Troppi/);
+
+// gruppo mail dei docenti
+const bruni = 'bruni.piero@iisgalvanimi.edu.it', ada = 'sostituti.ada@iisgalvanimi.edu.it', chiede = m => { manda({ op: 'codice', email: m }); return posta.splice(0).length; };
+gruppo = [bruni, con]; assert.equal(chiede(bruni), 0, 'spento finché non si apre');
+gruppo = null; assert.throws(() => G.apriAiDocenti(), /non aperto/); assert(!props.GRUPPO_DOCENTI);
+gruppo = [bruni, con]; G.apriAiDocenti(); entra(bruni); entra(ada);
+assert.equal(JSON.stringify(si(bruni, 'stato').vista.utente), JSON.stringify({ email: bruni, nome: 'Piero Bruni', ruolo: 'docente' }));
+assert.equal(si(con, 'stato').vista.utente.ruolo, 'consulta', 'la scheda utenti vince sul gruppo');
+assert.equal(chiede('studente.uno@iisgalvanimi.edu.it'), 0, 'chi non è nel gruppo resta fuori');
+gruppo = null; assert(si(doc, 'stato'), 'se il gruppo non si legge, chi è nella scheda entra lo stesso');
+Object.keys(cache).filter(k => k.startsWith('g:')).forEach(k => delete cache[k]); assert(manda({ op: 'stato', gettone: gett[bruni] }).esci, 'fuori dal gruppo: accesso chiuso');
+G.chiudiAiDocenti();
 
 // classi
 const as = F.annoScolastico(oggi), y = +as.slice(0, 4), scorso = (y - 1) + '/' + y;
