@@ -161,10 +161,10 @@
     let t = '';
     if (k?.studenti) {
       const s = k.studenti;
-      t = `${k.archiviata ? `<p class="nota"><b>In archivio dal ${it(k.archiviata)}.</b> Nomi e ore si consultano, ma non si modificano.</p>` : ''}<div class="row">${k.archiviata ? (V.utente.ruolo === 'gruppo' ? '<button data-a="kRipristina">Ripristina per correggere</button>' : '') : staff() ? '<button data-a="kModifica">Aggiungi studenti o modifica</button><button data-a="kPrec">Ore anni precedenti</button>' + (+k.nome[0] < 5 ? '<button data-a="kPassa">Passa all’anno dopo</button>' : '<button data-a="kArchivia">Archivia ora</button>') : ''}${s.length ? '<button data-a="kCsv">Scarica per Excel</button>' : ''}</div>
+      t = `${k.archiviata ? `<p class="nota"><b>In archivio dal ${it(k.archiviata)}.</b> Nomi e ore si consultano, ma non si modificano.</p>` : ''}<div class="row">${k.archiviata ? (V.utente.ruolo === 'gruppo' ? '<button data-a="kRipristina">Ripristina per correggere</button>' : '') : staff() ? '<button data-a="kModifica">Aggiungi studenti o modifica</button><button data-a="kPrec">Ore anni precedenti</button>' + (+k.nome[0] < 5 ? '<button data-a="kPassa">Passa all’anno dopo</button>' : '<button data-a="kArchivia">Archivia ora</button>') + (V.progetti.some(p => p.classi.includes(k.id)) ? '' : '<button class="txt" data-a="kElimina">Elimina classe</button>') : ''}${s.length ? '<button data-a="kCsv">Scarica per Excel</button>' : ''}</div>
       ${s.length ? `<div class="tab"><table><thead><tr><th>Studente</th><th class="n">Anni precedenti</th><th class="n">Totale triennio</th><th class="n">Mancano a ${esc(k.minimo)}</th><th></th></tr></thead><tbody>${s.map(x => `<tr><td>${esc(x.cognome)} ${esc(x.nome)}</td><td class="n">${n(x.orePrec)}</td><td class="n">${n(x.totale)}</td><td class="n">${n(Math.max(0, k.minimo - x.totale))}</td><td class="dim">${x.bocciato ? 'Bocciato' : x.escluse ? n(x.escluse) + ' ore non conteggiate' : ''}${staff() && !k.archiviata && !x.oreClasse ? ` <button class="txt" data-togli="${x.id}" aria-label="Togli ${esc(x.cognome)} ${esc(x.nome)}">Togli</button>` : ''}</td></tr>`).join('')}</tbody></table></div><p class="dim">“Anni precedenti” sono le ore fatte prima del gestionale.</p>` : '<p class="nota">Non ci sono ancora studenti.</p>'}`;
     } else if (k) t = `<p class="nota">${k.quanti} studenti. Vedi nomi e ore delle classi in cui hai un progetto.</p>`;
-    $('#app').innerHTML = `<section class="uno"><div class="capo" style="margin-top:0"><h2>Classi e ore</h2>${staff() ? '<button class="main" data-a="kNuova">Nuova classe</button>' : ''}</div>${l.length ? bottoni(l, classe, 'k') : '<p class="nota">Non ci sono ancora classi: le inserisce il gruppo FSL o la segreteria.</p>'}${chiuse ? `<button class="txt" data-a="archivio">${archivio ? 'Nascondi' : 'Mostra'} archivio (${chiuse})</button>` : ''}${t}</section>`;
+    $('#app').innerHTML = `<section class="uno"><div class="capo" style="margin-top:0"><h2>Classi e ore</h2>${staff() ? '<div class="row"><button class="main" data-a="kImporta">Importa classi</button><button data-a="kNuova">Nuova classe</button></div>' : ''}</div>${l.length ? bottoni(l, classe, 'k') : '<p class="nota">Non ci sono ancora classi: le inserisce il gruppo FSL o la segreteria.</p>'}${chiuse ? `<button class="txt" data-a="archivio">${archivio ? 'Nascondi' : 'Mostra'} archivio (${chiuse})</button>` : ''}${t}</section>`;
   }
   const n = x => String(x).replace('.', ',');
 
@@ -273,6 +273,66 @@
     finestra(`<h2>${k ? 'Classe ' + esc(k.nome) : 'Nuova classe'}</h2><div class="f">${F('Classe *', 'nome', k?.nome, 'required placeholder="4E" maxlength="5"')}${F('Anno scolastico *', 'as', k?.as || V.as, 'required pattern="\\d{4}/\\d{4}" title="scrivilo così: 2026/2027."')}${F('Ore minime nel triennio *', 'minimo', k?.minimo || 150, 'type="number" min="0" max="400" required')}</div><small>150 per i tecnici, 90 per i licei.</small><label class="l">Studenti da aggiungere, uno per riga<textarea name="nuovi" placeholder="Rossi; Anna&#10;De Luca; Marco"></textarea></label><small>Puoi incollare due colonne copiate da Excel. Servono solo cognome e nome.</small>${piede('Salva')}`,
       async v => { const r = await api('classeSalva', { ...v, id: k?.id || '' }); classe = r.id; toast(r.avviso || 'Classe salvata'); });
   }
+  /* Importazione: prima si raccoglie l'elenco (testo, file o Classroom), poi si controlla in anteprima, infine si salva. */
+  function importaForm() {
+    finestra(`<h2>Importa classi</h2><p>Copia l’elenco dal registro o da un foglio e incollalo qui. Vanno bene anche più classi insieme.</p>
+      <div class="f">${F('Anno scolastico *', 'as', V.as, 'required pattern="\\d{4}/\\d{4}" title="scrivilo così: 2026/2027."')}${F('Ore minime nel triennio *', 'minimo', 150, 'type="number" min="0" max="400" required')}</div>
+      ${V.classroom ? '<div><button type="button" id="room">Prendi da Classroom</button></div>' : ''}
+      <label class="l">Elenco<textarea name="testo" rows="8" placeholder="Classe&#9;Cognome&#9;Nome&#10;4E&#9;Rossi&#9;Anna&#10;4F&#9;De Luca&#9;Marco"></textarea></label>
+      <label class="l">Oppure un file CSV<input type="file" id="csvf" accept=".csv,.txt,.tsv"></label>
+      <div class="f">${F('Classe, se non è scritta nell’elenco', 'classe', '', 'maxlength="5" placeholder="4E"')}</div>
+      <small>Si tengono solo classe, cognome e nome: date di nascita, codici fiscali e altre colonne vengono ignorati e non lasciano questo computer. Da Excel: apri il file, copia le righe e incollale.</small>${piede('Continua')}`,
+      async v => {
+        const righe = FSL.leggiElenco(v.testo, v.classe);
+        if (!righe.length) throw new Avviso('Non trovo studenti: incolla almeno cognome e nome, uno studente per riga.');
+        anteprima(righe, v.as, v.minimo);
+      });
+    $('#csvf').onchange = async e => {
+      const x = e.target.files[0]; if (!x) return;
+      if (/\.xlsx?$/i.test(x.name)) { $('#err').textContent = 'È un file Excel: aprilo, copia le righe e incollale qui sopra.'; return; }
+      const buf = await x.arrayBuffer(); let t;
+      try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { t = new TextDecoder('windows-1252').decode(buf); }
+      $('[name=testo]', D).value = t;
+    };
+    $('#room')?.addEventListener('click', () => { const v = Object.fromEntries(new FormData(D.firstChild)); corsiForm(v.as, v.minimo); });
+  }
+  // Il nome del corso spesso contiene la classe: “TPSIT 4E”, “4 E Informatica”.
+  const classeDaCorso = c => FSL.siglaClasse(c.sezione) || FSL.siglaClasse((/(?:^|[^\dA-Za-z])([1-5]\s*[ª°^]?\s*[A-Z]{1,3}(?![A-Za-z\d]))/.exec(c.nome) || [])[1]);
+  async function corsiForm(as, minimo) {
+    $('#err').textContent = ''; $('#room').disabled = true;
+    let corsi;
+    try { corsi = (await api('corsi')).corsi; }
+    catch (e) { if ($('#room')) { $('#room').disabled = false; $('#err').textContent = messaggio(e); } return; }
+    finestra(`<h2>Corsi di Classroom</h2><p>Sono i corsi attivi dell’account che gestisce il sito. Scegli quelli da importare e controlla la classe.</p>
+      ${corsi.length ? `<div class="tab"><table><thead><tr><th>Corso</th><th>Classe</th></tr></thead><tbody>${corsi.map(c => `<tr data-c="${esc(c.id)}"><td><label><input type="checkbox"> ${esc(c.nome)}${c.sezione ? ' <span class="dim">' + esc(c.sezione) + '</span>' : ''}</label></td><td><input data-cl value="${esc(classeDaCorso(c))}" maxlength="5" placeholder="4E" aria-label="Classe di ${esc(c.nome)}"></td></tr>`).join('')}</tbody></table></div>${piede('Leggi gli studenti')}` : '<p class="nota">Non ci sono corsi attivi.</p><div class="row"><button type="button" data-x>Chiudi</button></div>'}`,
+      async (v, f) => {
+        const scelti = $$('[data-c]', f).filter(r => $('[type=checkbox]', r).checked), righe = [];
+        if (!scelti.length) throw new Avviso('Scegli almeno un corso.');
+        for (const r of scelti) {
+          const classe = FSL.siglaClasse($('[data-cl]', r).value);
+          for (const s of (await api('corsoStudenti', { id: r.dataset.c })).studenti)
+            if (!righe.some(x => x.classe === classe && norm(x.cognome + ' ' + x.nome) === norm(s.cognome + ' ' + s.nome))) righe.push({ ...s, classe, dubbio: !s.cognome || !s.nome });
+        }
+        if (!righe.length) throw new Avviso('Nei corsi scelti non ci sono studenti.');
+        righe.sort((a, b) => a.classe.localeCompare(b.classe) || a.cognome.localeCompare(b.cognome, 'it'));
+        anteprima(righe, as, minimo);
+      });
+  }
+  function anteprima(righe, as, minimo) {
+    const daVedere = r => r.dubbio || !r.classe, dubbi = righe.filter(daVedere).length;
+    const i = (n, v, t) => `<td><input data-n="${n}" value="${esc(v)}" aria-label="${t}"${n === 'classe' ? ' maxlength="5" size="5"' : ''}></td>`;
+    finestra(`<h2>Controlla prima di importare</h2><p>${righe.length === 1 ? 'Uno studente' : righe.length + ' studenti'} per il ${esc(as)}. Correggi qui gli errori e togli la spunta a chi non va importato.</p>
+      ${dubbi ? `<p class="nota"><b>${dubbi === 1 ? 'Una riga è da controllare, segnata' : dubbi + ' righe sono da controllare, segnate'} in giallo</b>: manca un dato oppure non è chiaro dove finisce il cognome.</p>` : ''}
+      <div><button type="button" id="inverti">Scambia cognome e nome a tutti</button></div>
+      <div class="tab"><table id="ant"><thead><tr><th></th><th>Classe</th><th>Cognome</th><th>Nome</th></tr></thead><tbody>${righe.map(r => `<tr${daVedere(r) ? ' class="dubbio"' : ''}><td><input type="checkbox" checked aria-label="Importa ${esc(r.cognome)} ${esc(r.nome)}"></td>${i('classe', r.classe, 'Classe')}${i('cognome', r.cognome, 'Cognome')}${i('nome', r.nome, 'Nome')}</tr>`).join('')}</tbody></table></div>${piede('Importa')}`,
+      async (v, f) => {
+        const scelte = $$('tbody tr', f).filter(r => $('[type=checkbox]', r).checked).map(r => Object.fromEntries($$('[data-n]', r).map(x => [x.dataset.n, x.value])));
+        const r = await api('importa', { as, minimo, righe: scelte });
+        if (r.id) classe = r.id;
+        toast(r.avviso);
+      });
+    $('#inverti').onclick = () => $$('#ant tbody tr').forEach(r => { const a = $('[data-n=cognome]', r), b = $('[data-n=nome]', r); [a.value, b.value] = [b.value, a.value]; });
+  }
   function precForm(k) {
     finestra(`<h2>Ore anni precedenti, ${esc(k.nome)}</h2><p>Solo le ore valide fatte prima del gestionale: per chi ha ripetuto, non contare l’anno della bocciatura.</p><div class="tab"><table><tbody>${k.studenti.map(s => `<tr><td><label for="r-${s.id}">${esc(s.cognome)} ${esc(s.nome)}</label></td><td><input id="r-${s.id}" data-o="${s.id}" type="number" min="0" max="600" step="0.25" value="${s.orePrec}"></td></tr>`).join('')}</tbody></table></div>${piede('Salva')}`,
       async () => { await api('orePrec', { id: k.id, righe: $$('[data-o]', D).map(i => ({ studId: i.dataset.o, ore: i.value })) }); toast('Ore salvate'); });
@@ -311,6 +371,8 @@
     archivio() { archivio = !archivio; if (!archivio && V.classi.find(k => k.id === classe)?.archiviata) classe = null; disegna(); },
     kArchivia: () => chiedi('Archivia la classe', 'Le quinte vanno in archivio da sole il 31 luglio. Se la archivi ora, nomi e ore restano consultabili ma non si modificano più.', 'Archivia', 'classeArchivia', { id: classe }, 'Classe archiviata'),
     kRipristina: () => chiedi('Ripristina la classe', 'La classe torna modificabile. Se il 31 luglio è già passato, tra 30 giorni rientra in archivio da sola.', 'Ripristina', 'classeRipristina', { id: classe }, 'Classe ripristinata'),
+    kImporta: () => importaForm(),
+    kElimina() { const k = V.classi.find(x => x.id === classe); chiedi('Elimina la classe', `Elimini la <b>${esc(k.nome)}</b> del ${k.as} con i suoi ${k.quanti} studenti. Serve per le classi inserite per errore e non si può annullare.`, 'Elimina', 'classeElimina', { id: classe }, 'Classe eliminata'); },
     kNuova: () => classeForm(), kModifica: () => classeForm(V.classi.find(k => k.id === classe)), kPrec: () => precForm(V.classi.find(k => k.id === classe)), kPassa: () => passaForm(V.classi.find(k => k.id === classe)), kCsv: () => csv(V.classi.find(k => k.id === classe))
   };
   document.addEventListener('click', e => {

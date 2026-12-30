@@ -90,6 +90,26 @@ ko(capo, 'classeSalva', { nome: '3F', as, minimo: 150, nuovi: 'De Luca Marco' },
 assert(!tab('classi').some(x => x.includes('3F')), 'errore a metà: niente è stato scritto');
 assert(tab('studenti').some(x => x.includes('Bianchi')), 'niente formule nel foglio');
 
+// importazione di più classi
+const L = (t, k) => F.leggiElenco(t, k).map(r => [r.classe, r.cognome, r.nome, r.dubbio ? '?' : ''].join('|')).join(' ');
+assert.equal(L('N.\tCognome e Nome\tData di nascita\n1\tROSSI ANNA MARIA\t01/02/2009\n2\tDE LUCA MARCO\t\n3\tBIANCHI Anna Maria\t', '4 e'), '4E|Rossi|Anna Maria|? 4E|De Luca|Marco| 4E|Bianchi|Anna Maria|');
+assert.equal(L('Classe;Sezione;Cognome;Nome;Email\n4;E;"D\'AMICO";ELENA;a@b.it'), "4E|D'Amico|Elena|");
+assert.equal(L('4E\nRossi Anna\n2) Verdi Luca\nClasse 4F\nBianchi, Ugo'), '4E|Rossi|Anna| 4E|Verdi|Luca| 4F|Bianchi|Ugo|');
+assert.equal(L('1\tRossi\tAnna\t4E\tM\t12/03/2009\n2\tNeri\tUgo\t4 F INF\tM'), '4E|Rossi|Anna| 4F|Neri|Ugo|');
+assert.equal(L('Cognome Alunno;Nome Alunno;Cognome genitore;Classe\nRossi;Anna;Neri;3ªE'), '3E|Rossi|Anna|'); assert.equal(L('1 Neri Ugo', '3E'), '3E|Neri|Ugo|');
+const imp = (righe, x) => ({ as, minimo: 150, righe: righe.map(([classe, cognome, nome]) => ({ classe, cognome, nome })), ...x });
+ko(doc, 'importa', imp([['2G', 'Uno', 'Ada']]), /profilo/); ko(capo, 'importa', imp([]), /nessuno/);
+const primaImp = tab('studenti').length;
+ko(capo, 'importa', imp([['2G', 'Uno', 'Ada'], ['', 'Due', 'Ugo']]), /Riga 2 .*classe/); assert.equal(tab('studenti').length, primaImp, 'errore a metà: niente è stato scritto');
+const gruppi = ['2G', '2H', '2I', '2L'].flatMap(x => [[x, 'Uno' + x, 'Ada'], [x, 'Due' + x, 'Ugo']]);
+assert.match(si(capo, 'importa', imp(gruppi)).avviso, /Importati 8 studenti, create 4 classi\.$/);
+const ancora = si(capo, 'importa', imp([['2 g', 'Ada', 'Uno2G'], ['2H', 'Uno2G', 'Ada'], ['2G', 'Tre', 'Lia']])).avviso;
+assert.match(ancora, /Importato uno studente, già presenti: 1\./); assert.match(ancora, /già in un’altra classe.*Uno2G Ada \(2G\)/);
+const cl2 = () => tab('classi').filter(x => /^2/.test(x[1])), vuoti = () => cl2().filter(x => !x[tab('classi')[0].indexOf('foglioId')]).length;
+assert.equal(vuoti(), 1, 'al massimo tre fogli subito'); G.archiviaDiNotte(); assert.equal(vuoti(), 0, 'gli altri di notte');
+ko(doc, 'classeElimina', { id: cl2()[0][0] }, /profilo/); cl2().map(x => x[0]).forEach(id => si(capo, 'classeElimina', { id })); assert.equal(cl2().length, 0); assert.equal(tab('studenti').length, primaImp, 'gli studenti della classe eliminata vanno via');
+ko(capo, 'corsi', {}, /profilo/);
+
 // convenzione
 const cd = { ente: 'Società Àlfa', tipo: 'int', inizio: (y - 1) + '-09-10', fine: g(700), tutor: 'Prof. Doc', natoA: 'Milano', cfRapp: 'XX' };
 let c = si(doc, 'convSalva', cd).id;
@@ -181,6 +201,7 @@ si(altro, 'convSalva', { ...cd, tipo: 'ext', ente: 'Beta', id: ext.id, rev: ext.
 const beta = cerca('01 Convenzioni e progetti', 'Modificabili', 'BETA_' + (y - 1)); assert(beta.kids.some(k => k.testo.includes('Rif. BETA_' + (y - 1))));
 si(altro, 'progElimina', { id: pe, rev: '1' }); si(altro, 'convElimina', { id: ext.id, rev: vC(altro, ext.id).rev }); assert(beta.kids.every(k => k.cestino), 'eliminando si cestinano i documenti');
  assert.equal(tab('convenzioni').length, 3);
+ko(capo, 'classeElimina', { id: k3 }, /progetti/);
 ko(capo, 'constructor', {}, /sconosciuta/); ko(capo, 'hasOwnProperty', {}, /sconosciuta/);
 si(con, 'stato'); assert.equal(si(con, 'stato').vista.ore.length, 0);
 

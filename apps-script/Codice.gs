@@ -74,7 +74,7 @@ function rispondi_(q) {
   if (!L.tryLock(25000)) no_('Il servizio è occupato: riprova tra qualche secondo. Nulla è stato modificato.');
   try {
     var stato = leggi_(), u = utente_(stato.db, email), r = FSL.esegui(stato.db, u, q.op, q.d, contesto_());
-    if (['stato', 'file', 'doc', 'tabella'].indexOf(q.op) < 0) {
+    if (FSL.SOLA_LETTURA.indexOf(q.op) < 0) {
       scrivi_(stato);
       try { (r.testi || []).forEach(function (x) { sostituisci_(x.id, x.da, x.a); }); }
       catch (x) { console.error(x && x.stack || x); r.avviso = (r.avviso ? r.avviso + ' ' : '') + 'Dati salvati, ma controlla il protocollo della convenzione nei documenti dei progetti: non si è aggiornato da solo.'; }
@@ -291,6 +291,10 @@ function archiviaDiNotte() {
     var s = leggi_(); FSL.archiviaQuinte(s.db, contesto_().oggi); scrivi_(s);
     // Riguarda tutte le archiviate: recupera anche gli spostamenti non riusciti.
     s.db.classi.forEach(function (k) { if (k.archiviata) spostaClasse_(s.db, k.id); });
+    // Fogli ore ancora da creare dopo un'importazione: quelli che non entrano in quattro minuti si fanno la notte dopo.
+    var fine = Date.now() + 240000;
+    s.db.classi.forEach(function (k) { if (!k.archiviata && !k.foglioId && Date.now() < fine) foglioClasse_(s.db, k.id); });
+    scrivi_(s);
   } finally { L.releaseLock(); }
 }
 // Sposta la cartella della classe tra "02 Classi" e "04 Archivio", secondo lo stato nel Registro.

@@ -48,7 +48,9 @@ window.FSLDemo = (function () {
   if (!db?.convenzioni) db = seme();
 
   const ctx = () => ({
-    oggi: oggi(), id,
+    oggi: oggi(), id, classroom: true,
+    corsi: () => [{ id: 'c1', nome: 'TPSIT 4G', sezione: '' }, { id: 'c2', nome: 'Informatica', sezione: '3G' }, { id: 'c3', nome: 'Dipartimento', sezione: '' }],
+    corsoStudenti: i => ({ c1: [['Abate', 'Nora'], ['Costa', 'Dino']], c2: [['Leoni', 'Eva'], ['Zani', 'Ugo']] }[i] || []).map(([cognome, nome]) => ({ cognome, nome })),
     archivia: f => { const i = id(); file[i] = f.b64; return { id: i }; },
     pubblica: () => { const i = id(); return { id: i, url: 'https://drive.google.com/file/d/ESEMPIO_' + i + '/view' }; },
     ritira() {}, rinominaCartella() {},

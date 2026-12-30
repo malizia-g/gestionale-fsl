@@ -39,3 +39,4 @@ fieldset{border:0;padding:0;margin:0;display:grid;gap:8px}legend{font-weight:600
 #indietro{display:none}
 @media(max-width:760px){.due{display:block}.due.det .sx,.due:not(.det) .dx{display:none}#indietro{display:inline-block}#chi{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.dubbio td{background:var(--y)}.dubbio td:first-child{padding-left:8px}#ant td{padding:4px 8px 4px 0}#ant td:first-child{width:36px}#ant td:nth-child(2){width:96px}#ant input:not([type]){width:100%}[type=file]{padding-top:8px}
