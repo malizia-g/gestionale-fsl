@@ -5,7 +5,7 @@ assert.equal(leggi('docs/logica.js'), leggi('apps-script/Logica.gs'), 'Logica.gs
 
 // Ogni servizio Google usato dallo script deve avere la sua autorizzazione nel manifest.
 const permessi = JSON.parse(leggi('apps-script/appsscript.json')).oauthScopes.map(x => x.split('/auth/')[1]), codice = leggi('apps-script/Codice.gs');
-[['DriveApp.', 'drive'], ['DocumentApp.', 'documents'], ['GroupsApp.', 'groups'], ['SpreadsheetApp.', 'spreadsheets'], ['MailApp.', 'script.send_mail'], ['ScriptApp.', 'script.scriptapp'], ['Session.getEffectiveUser', 'userinfo.email'], ['UrlFetchApp.', 'script.external_request']]
+[['DriveApp.', 'drive'], ['DocumentApp.', 'documents'], ['GroupsApp.', 'groups'], ['Classroom.Courses.', 'classroom.courses.readonly'], ['Classroom.Courses.Students', 'classroom.rosters.readonly'], ['SpreadsheetApp.', 'spreadsheets'], ['MailApp.', 'script.send_mail'], ['ScriptApp.', 'script.scriptapp'], ['Session.getEffectiveUser', 'userinfo.email'], ['UrlFetchApp.', 'script.external_request']]
   .forEach(([uso, serve]) => assert(!codice.includes(uso) || permessi.includes(serve), 'manca l’autorizzazione ' + serve));
 
 /* Google finto, quanto basta allo script */
@@ -33,6 +33,8 @@ const G = vm.createContext({ console: { log() {}, warn() {}, error: (...a) => co
   CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
   LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) }, Session: { getEffectiveUser: () => ({ getEmail: () => 'capo@iisgalvanimi.edu.it' }) }, MailApp: { sendEmail: m => posta.push(m) },
   DriveApp: { getFolderById: i => nodi[i], getFileById: i => nodi[i], createFolder: x => cart(x, root), getRootFolder: () => root, Access: { ANYONE_WITH_LINK: 'LINK', PRIVATE: 'PRIVATE' }, Permission: {} },
+  Classroom: { Courses: { list: o => o.pageToken ? { courses: [{ id: 'k2', name: 'Info', section: '3G' }] } : { courses: [{ id: 'k1', name: 'TPSIT 4G' }], nextPageToken: 'x' },
+    Students: { list: () => ({ students: [{ profile: { name: { givenName: 'Ada', familyName: 'Lupi', fullName: 'Ada Lupi' } } }] }) } } },
   GroupsApp: { getGroupByEmail: i => { if (!gruppo) throw new Error('permesso negato'); const g = (m, s = []) => ({ hasUser: e => m.includes(e), getUsers: () => m, getGroups: () => s }); return g(gruppo, [g(['sostituti.ada@iisgalvanimi.edu.it'])]); } },
   DocumentApp: { openById: i => { const o = nodi[i]; assert(o && !o.cestino && o.testo != null, 'documento non apribile'); return { getBody: () => ({ getText: () => o.testo, replaceText: (r, t) => { o.testo = o.testo.replace(new RegExp(r, 'g'), () => t); } }), saveAndClose() {} }; } },
   SpreadsheetApp: { create: x => { const f = file(x, null, root); return libro(f.id); }, openById: i => fogli[i], flush() {} },
@@ -108,7 +110,10 @@ assert.match(ancora, /Importato uno studente, già presenti: 1\./); assert.match
 const cl2 = () => tab('classi').filter(x => /^2/.test(x[1])), vuoti = () => cl2().filter(x => !x[tab('classi')[0].indexOf('foglioId')]).length;
 assert.equal(vuoti(), 1, 'al massimo tre fogli subito'); G.archiviaDiNotte(); assert.equal(vuoti(), 0, 'gli altri di notte');
 ko(doc, 'classeElimina', { id: cl2()[0][0] }, /profilo/); cl2().map(x => x[0]).forEach(id => si(capo, 'classeElimina', { id })); assert.equal(cl2().length, 0); assert.equal(tab('studenti').length, primaImp, 'gli studenti della classe eliminata vanno via');
-ko(capo, 'corsi', {}, /profilo/);
+ko(capo, 'corsi', {}, /profilo/); assert.equal(si(capo, 'stato').vista.classroom, false);
+G.provaClassroom(); assert.equal(si(capo, 'stato').vista.classroom, true); assert.equal(si(doc, 'stato').vista.classroom, false); ko(doc, 'corsi', {}, /profilo/); ko(doc, 'corsoStudenti', { id: 'k1' }, /profilo/);
+assert.equal(JSON.stringify(si(capo, 'corsi').corsi), '[{"id":"k1","nome":"TPSIT 4G","sezione":""},{"id":"k2","nome":"Info","sezione":"3G"}]');
+assert.equal(JSON.stringify(si(capo, 'corsoStudenti', { id: 'k1' }).studenti), '[{"cognome":"Lupi","nome":"Ada"}]');
 
 // convenzione
 const cd = { ente: 'Società Àlfa', tipo: 'int', inizio: (y - 1) + '-09-10', fine: g(700), tutor: 'Prof. Doc', natoA: 'Milano', cfRapp: 'XX' };

@@ -215,6 +215,7 @@ function contesto_() {
     id: function () { return Utilities.getUuid().slice(0, 13); },
     archivia: function (f) { return { id: percorso_(f.cartelle).createFile(blob_(f)).getId() }; },
     leggi: function (id) { return Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes()); },
+    classroom: PropertiesService.getScriptProperties().getProperty('CLASSROOM') === 'si', corsi: corsi_, corsoStudenti: corsoStudenti_,
     creaDoc: creaDoc_,
     pdf: function (id) { return Utilities.base64Encode(DriveApp.getFileById(id).getAs('application/pdf').getBytes()); },
     copiaPdf: function (f) { return percorso_(f.cartelle).createFile(DriveApp.getFileById(f.docId).getAs('application/pdf').setName(f.nome)).getId(); },
@@ -309,6 +310,29 @@ function spostaClasse_(db, classeId) {
 }
 function cerca_(nomi) {
   return nomi.reduce(function (d, n) { var f = d && d.getFoldersByName(n); return f && f.hasNext() ? f.next() : null; }, percorso_([]));
+}
+
+/* ---------- Classroom: si leggono solo i corsi in cui insegna chi ha pubblicato lo script ---------- */
+// Se Classroom risponde, nel sito compare "Prendi da Classroom". Non legge né scrive altro.
+function provaClassroom() {
+  var P = PropertiesService.getScriptProperties();
+  try {
+    var c = corsi_(), n = c.length ? corsoStudenti_(c[0].id).length : 0;
+    P.setProperty('CLASSROOM', 'si');
+    console.log('FUNZIONA. Corsi attivi: ' + c.length + (c.length ? '. Nel più recente ci sono ' + n + ' studenti.' : '.'));
+  } catch (x) { P.deleteProperty('CLASSROOM'); console.log('NON FUNZIONA. Classroom ha risposto: ' + x.message); }
+}
+function tutte_(leggi, campo) {
+  var l = [], t; do { var r = leggi(t); l = l.concat(r[campo] || []); t = r.nextPageToken; } while (t);
+  return l;
+}
+function corsi_() {
+  return tutte_(function (t) { return Classroom.Courses.list({ teacherId: 'me', courseStates: ['ACTIVE'], pageSize: 50, pageToken: t }); }, 'courses')
+    .map(function (c) { return { id: c.id, nome: c.name || '', sezione: c.section || '' }; });
+}
+function corsoStudenti_(id) {
+  return tutte_(function (t) { return Classroom.Courses.Students.list(id, { pageSize: 100, pageToken: t }); }, 'students')
+    .map(function (s) { var n = s.profile && s.profile.name || {}; return { cognome: n.familyName || '', nome: n.givenName || '' }; });
 }
 
 /* ---------- promemoria scadenze: spento finché qualcuno non esegue attivaAvvisi() ---------- */
