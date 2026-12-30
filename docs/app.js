@@ -1,7 +1,7 @@
 (() => {
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt() + ';');
-  const { it, piu, norm, annoScolastico, asCartella, perFile } = FSL;
+  const { it, piu, norm, annoScolastico, asCartella } = FSL;
   const URL_API = window.FSL_CONFIG?.API_URL || '', PROVA = !URL_API, GETTONE = 'fsl-accesso';
   const TIPI = {
     ext: ['Esterna', 'Gli studenti vanno presso l’ente. Modello ministeriale.'],
@@ -51,19 +51,21 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
   }
 
-  /* ---------- modelli Word ---------- */
-  async function word(modello, dati, nome) {
-    try {
-      const buf = PROVA ? await FSLDemo.modello(modello) : byte((await api('modello', { nome: modello })).b64).buffer;
-      await scarica(await Word.compila(buf, dati), nome); toast('File scaricato: ' + nome);
-    } catch (e) { toast(messaggio(e)); }
-  }
+  /* ---------- documenti Google ---------- */
   const nomi = p => p.classi.map(i => V.classi.find(k => k.id === i)?.nome || '?').join(', ');
-  const convWord = c => word(c.tipo === 'ext' ? 'convenzione-ministero' : 'convenzione-istituto', { ...c, natoIl: it(c.natoIl), inizio: it(c.inizio), fine: it(c.fine) }, 'Convenzione_' + c.codice + '.docx');
-  const progWord = (c, p) => {
-    const scuola = c.tipo === 'int';
-    return word('progetto-classe', { ...c, ...p, codice: c.codice, classi: nomi(p), prot: c.prot, protData: it(c.protData), pInizio: it(p.inizio), pFine: it(p.fine), opzA: scuola ? '☐' : '☒', opzB: scuola ? '☒' : '☐', luogoA: scuola ? '' : p.luogo || c.sede, luogoB: scuola ? p.luogo : '' }, `Progetto_${c.codice}_${p.codice}_${perFile(p.titolo)}.docx`);
-  };
+  async function apriDoc(tipo, id) {
+    // La scheda si apre subito, al clic: aprirla dopo la risposta farebbe scattare il blocco dei popup.
+    const w = PROVA ? null : window.open('', '_blank');
+    if (w) { w.opener = null; w.document.body.textContent = 'Apro il documento…'; }
+    try {
+      const { url } = await api('doc', { tipo, id });
+      if (w) w.location.replace(url);
+      else finestra(`<h2>Il documento è pronto</h2><p><a href="${esc(url)}" target="_blank" rel="noopener">Apri il documento nel Drive</a></p><div class="row"><button type="button" data-x>Chiudi</button></div>`);
+    } catch (e) { w?.close(); toast(messaggio(e)); }
+  }
+  const ricrea = (tipo, x, nome) => x.haDoc
+    ? chiedi('Ricrea il documento', `Il documento di <b>${esc(nome)}</b> viene rifatto dal modello con i dati attuali. Le modifiche scritte a mano si perdono: il vecchio finisce nel cestino del Drive.`, 'Ricrea', 'docCrea', { tipo, id: x.id, rev: x.rev }, 'Documento ricreato')
+    : fai('docCrea', { tipo, id: x.id, rev: x.rev }, 'Documento creato');
 
   /* ---------- ingresso ---------- */
   function ingresso(email) {
@@ -114,7 +116,7 @@
       if (p.stato === 'corso') el(c, `${esc(p.titolo)}: da firmare e caricare`);
       else if (p.fine <= V.oggi) el(c, `${esc(p.titolo)}: finito, ${p.oreInserite ? 'da concludere' : 'mancano le ore'}`);
     });
-    return f.length ? `<h2>Da fare</h2><ul class="elenco">${f.join('')}</ul>` : '<h2>Cerca l’ente con cui vuoi lavorare</h2><p style="margin-top:14px;max-width:56ch">Se la convenzione c’è già, la apri e aggiungi il progetto formativo. Se non c’è, la crei qui e scarichi il modello compilato.</p>';
+    return f.length ? `<h2>Da fare</h2><ul class="elenco">${f.join('')}</ul>` : '<h2>Cerca l’ente con cui vuoi lavorare</h2><p style="margin-top:14px;max-width:56ch">Se la convenzione c’è già, la apri e aggiungi il progetto formativo. Se non c’è, la crei qui: il documento già compilato nasce nel Drive e lo completi lì.</p>';
   }
   function pagConv() {
     const c = conv();
@@ -133,9 +135,9 @@
     const b = (a, t, k = '') => `<button class="${k}" data-a="${a}">${t}</button>`;
     return `<button class="txt" id="indietro" data-a="indietro">Torna all’elenco</button><h2>${esc(c.ente)}</h2><p class="stato"><span class="dot ${c.attiva ? c.stato : 'off'}"></span>${!c.attiva ? 'Non attiva' : ok ? 'Completa' : 'In corso'}</p>
       <dl class="dati">${[['Codice', c.codice], ['Tipo', TIPI[c.tipo][0]], ['Validità', it(c.inizio) + ' – ' + it(c.fine)], ['Tutor di progetto', c.tutor], ...(old ? [['Rinnovo di', old.codice]] : []), ...(ok ? [['Protocollo', c.prot + ' del ' + it(c.protData)]] : [])].map(x => `<div><dt>${x[0]}</dt><dd>${esc(x[1])}</dd></div>`).join('')}</dl>
-      ${!ok && c.attiva ? `<div class="ora"><p><b>${prop ? 'Manca la convenzione firmata dell’ente.' : 'Scarica il modello, falla firmare e ricaricala.'}</b><br>${prop ? 'Quando è firmata e protocollata, caricala qui.' : 'Il modello contiene i dati dell’ente. Dopo firme e protocollo la convenzione diventa completa.'}</p><div class="row">${prop || !c.modifica ? '' : b('cWord', 'Scarica modello')}${c.carica ? b('cCarica', 'Carica convenzione', 'main') : ''}</div></div>` : ''}
+      ${!ok && c.attiva ? `<div class="ora"><p><b>${prop ? 'Manca la convenzione firmata dell’ente.' : 'Completa il documento, fallo firmare e carica il definitivo.'}</b><br>${prop ? 'Quando è firmata e protocollata, carica qui il PDF.' : 'Il documento è nel Drive e si modifica lì. Quando è pronto, scarica il PDF da firmare. Dopo firme e protocollo, carica qui il PDF definitivo.'}</p><div class="row">${prop || !c.carica ? '' : c.haDoc ? b('cDoc', 'Apri il documento') + b('cPdf', 'Scarica il PDF da firmare') : c.modifica ? b('cRicrea', 'Crea il documento') : ''}${c.carica ? b('cCarica', 'Carica il definitivo', 'main') : ''}</div></div>` : ''}
       ${avv ? `<div class="ora"><p><b>${g ? `Scade tra ${g} ${g === 1 ? 'giorno' : 'giorni'}.` : 'Scade oggi.'}</b><br>${rn ? 'Il rinnovo è già avviato: ' + esc(rn.codice) + '.' : 'Serve una proroga oppure una nuova convenzione, altrimenti esce dall’elenco.'}</p><div class="row">${S ? b('cProroga', 'Registra proroga') : ''}${rn ? b('cVai', 'Vai al rinnovo', 'main') : scrive() ? b('cRinnova', 'Rinnova convenzione', 'main') : ''}</div></div>` : ''}
-      <div class="row">${ok && c.vedeFile ? b('cFile', 'Apri il file firmato') : ''}${!ok && c.modifica ? b('cModifica', 'Modifica dati', 'txt') + b('cElimina', 'Elimina', 'txt') : ''}${ok && !avv && !rn && scrive() ? b('cRinnova', 'Rinnova', 'txt') : ''}${ok && !avv && S && !c.disattiva ? b('cProroga', 'Registra proroga', 'txt') : ''}${ok && V.utente.ruolo === 'gruppo' ? b('cRiapri', 'Riapri per correggere', 'txt') : ''}${S && ok ? (c.disattiva ? b('cRiattiva', 'Riattiva', 'txt') : c.attiva ? b('cDisattiva', 'Disattiva', 'txt') : '') : ''}</div>
+      <div class="row">${ok && c.vedeFile ? b('cFile', 'Scarica il definitivo') : ''}${!ok && c.modifica ? b('cModifica', 'Modifica dati', 'txt') + (!prop && c.haDoc ? b('cRicrea', 'Ricrea il documento', 'txt') : '') + b('cElimina', 'Elimina', 'txt') : ''}${ok && !avv && !rn && scrive() ? b('cRinnova', 'Rinnova', 'txt') : ''}${ok && !avv && S && !c.disattiva ? b('cProroga', 'Registra proroga', 'txt') : ''}${ok && V.utente.ruolo === 'gruppo' ? b('cRiapri', 'Riapri per correggere', 'txt') : ''}${S && ok ? (c.disattiva ? b('cRiattiva', 'Riattiva', 'txt') : c.attiva ? b('cDisattiva', 'Disattiva', 'txt') : '') : ''}</div>
       <div class="capo"><h2>Progetti formativi</h2>${c.attiva && scrive() ? b('pNuovo', 'Nuovo progetto') : ''}</div>${vis.map(p => progetto(c, p, ok)).join('') || '<p class="dim">Nessun progetto aperto per questa convenzione.</p>'}
       ${fin.length ? b('finiti', `${finiti ? 'Nascondi' : 'Mostra'} progetti conclusi (${fin.length})`, 'txt') : ''}
       <details><summary>Storico</summary><ul>${V.storico.filter(s => s.convId === c.id).map(s => `<li>${it(s.data)}, ${esc(s.chi)}: ${esc(s.testo)}</li>`).join('')}</ul></details>`;
@@ -144,10 +146,10 @@
     const k = p.stato === 'completa', z = p.concluso, m = p.modifica, b = (a, t, x = '', y = '') => `<button class="${x}" data-a="${a}" ${y}>${t}</button>`;
     return `<article class="prog" data-p="${p.id}"><h3><span class="dot ${z ? 'off' : p.stato}"></span>${esc(p.titolo)}</h3><p>${p.classi.length > 1 ? 'Classi' : 'Classe'} ${esc(nomi(p))} (${p.as}), ${esc(p.ore)} ore, dal ${it(p.inizio)} al ${it(p.fine)}<br><span class="dim">${esc(p.codice)}, ${k ? (z ? 'concluso il ' + it(z) : 'completo') + ', Prot. ' + esc(p.prot) + ' del ' + it(p.protData) : 'in corso, lo prepara ' + esc(p.tutor)}${p.oreInserite ? `, ore inserite per ${p.oreInserite} studenti` : ''}</span></p>
       ${p.link ? `<p>Link per le famiglie: <a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.link)}</a></p>` : ''}
-      <div class="row">${k ? '' : (m ? b('pWord', 'Scarica modello') : '') + (p.carica ? b('pCarica', 'Carica progetto', 'main', convOk ? '' : 'disabled') : '')}
-      ${k && !z && p.carica ? b('pLink', p.link ? 'Sostituisci il link' : 'Crea il link per le famiglie', p.link ? 'txt' : 'main') : ''}${!z && m ? b('pReg', 'Comunicazione registro') : ''}${k && m && !z && p.inizio <= V.oggi ? b('pOre', 'Inserisci le ore') : ''}${k && m && !z && p.fine <= V.oggi ? b('pConcludi', 'Concludi', '', p.oreInserite ? '' : 'disabled') : ''}${z && m ? b('pOre', 'Correggi le ore', 'txt') : ''}${z && scrive() && viva(c) ? b('pRipeti', 'Riattiva per nuova classe') : ''}
-      ${k ? b('pFile', 'Apri il file firmato', 'txt') : ''}${p.link && p.carica ? b('pRitira', 'Ritira il link', 'txt') : ''}${k && !z && m ? b('pRiapri', 'Riapri per correggere', 'txt') : ''}${!k && m ? b('pModifica', 'Modifica', 'txt') + b('pElimina', 'Elimina', 'txt') : ''}</div>
-      ${!k && !convOk ? '<small>Si carica quando la convenzione è completa: il progetto ne riporta il protocollo.</small>' : ''}${k && !z && m && p.fine <= V.oggi && !p.oreInserite ? '<small>Le attività sono finite: inserisci le ore, poi puoi concluderlo.</small>' : ''}</article>`;
+      <div class="row">${k ? '' : (!p.carica ? '' : (p.haDoc ? b('pDoc', 'Apri il documento') + b('pPdf', 'Scarica il PDF da firmare', '', convOk ? '' : 'disabled') : m ? b('pRicrea', 'Crea il documento') : '') + b('pCarica', 'Carica il definitivo', 'main', convOk && p.haDoc ? '' : 'disabled'))}
+      ${k && !z && p.carica ? (p.link ? '' : b('pLink', 'Crea il link per le famiglie', 'main')) : ''}${!z && m ? b('pReg', 'Comunicazione registro') : ''}${k && m && !z && p.inizio <= V.oggi ? b('pOre', 'Inserisci le ore') : ''}${k && m && !z && p.fine <= V.oggi ? b('pConcludi', 'Concludi', '', p.oreInserite ? '' : 'disabled') : ''}${z && m ? b('pOre', 'Correggi le ore', 'txt') : ''}${z && scrive() && viva(c) ? b('pRipeti', 'Riattiva per nuova classe') : ''}
+      ${k ? b('pFile', 'Scarica il definitivo', 'txt') : ''}${p.link && p.carica ? b('pRitira', 'Ritira il link', 'txt') : ''}${k && !z && m ? b('pRiapri', 'Riapri per correggere', 'txt') : ''}${!k && m ? b('pModifica', 'Modifica dati', 'txt') + (p.haDoc ? b('pRicrea', 'Ricrea il documento', 'txt') : '') + b('pElimina', 'Elimina', 'txt') : ''}</div>
+      ${!k && !convOk ? '<small>Il documento si può già completare. Si firma e si carica quando la convenzione è completa: il protocollo della convenzione viene inserito da solo.</small>' : ''}${k && !z && m && p.fine <= V.oggi && !p.oreInserite ? '<small>Le attività sono finite: inserisci le ore, poi puoi concluderlo.</small>' : ''}</article>`;
   }
 
   const ordina = l => [...l].sort((a, b) => b.as.localeCompare(a.as) || a.nome.localeCompare(b.nome));
@@ -220,7 +222,7 @@
       <fieldset id="dati"><legend>Dati dell’ente per il modello</legend><small>Facoltativi: quelli che mancano restano righe da compilare a mano.</small><div class="f">${F('Sede legale', 'sede', c.sede, '', 'wide')}${F('Codice fiscale o partita IVA', 'cf', c.cf)}${F('Codice ATECO', 'ateco', c.ateco)}${F('Categoria merceologica', 'merc', c.merc)}${F('Legale rappresentante', 'rapp', c.rapp)}${F('In qualità di', 'ruolo', c.ruolo)}${F('Nato/a a', 'natoA', c.natoA)}${F('Nato/a il', 'natoIl', c.natoIl, 'type="date"')}${F('Codice fiscale del rappresentante', 'cfRapp', c.cfRapp)}<span id="pj">${F('Progetto previsto a scuola', 'progetto', c.progetto)}</span></div></fieldset>${piede(da ? 'Avvia rinnovo' : nuova ? 'Crea convenzione' : 'Salva')}`,
       async v => {
         const r = await api('convSalva', { ...v, fine: v.dur === 'x' ? v.fine : anni(v.inizio, +v.dur), id: c.id || '', rev: c.rev, rinnovoDi: da?.id || '' });
-        sel = r.id; aperto = true; cerca = ''; toast(r.avviso || (nuova ? 'Convenzione in corso: ora scarica il modello.' : 'Dati salvati'));
+        sel = r.id; aperto = true; cerca = ''; toast(r.avviso || (nuova ? 'Convenzione in corso: il documento è pronto nel Drive.' : 'Dati salvati'));
       });
     const s = () => { const t = $('[name=tipo]:checked', D).value; $('#fx').hidden = $('[name=dur]', D).value !== 'x'; $('#dati').hidden = t === 'ente'; $('#pj').hidden = t !== 'int'; };
     D.onchange = s; s();
@@ -232,9 +234,12 @@
     if (x.size > 10e6) throw new Avviso('Il file supera i 10 MB: riduci la scansione e riprova.');
     return { nome: x.name, b64: await b64(x) };
   }
-  const carica = (tit, txt, tipi, op, x, fatto) => finestra(`<h2>${tit}</h2><p>${txt}</p><label class="l">File firmato (${tipi === '.pdf' ? 'PDF' : 'PDF o .p7m'})<input name="file" type="file" accept="${tipi}"></label>${PROT()}${piede('Carica')}`, async (v, f) => { const r = await api(op, { id: x.id, rev: x.rev, prot: v.prot, protData: v.protData, file: await leggiFile(f) }); toast(r.avviso || fatto); });
-  const linkForm = p => finestra(`<h2>Link per le famiglie</h2><p>Carica il PDF di <b>${esc(p.titolo)}</b> esportato da Word <b>prima delle firme</b>. Chiunque abbia il link potrà leggerlo, quindi il file firmato resta nel Drive riservato.</p><label class="l">PDF senza firme<input name="file" type="file" accept=".pdf"></label><label class="opt"><input type="checkbox" name="ok"><span>Ho controllato il file<small>Non contiene l’elenco degli studenti, le firme o i dati della dirigente.</small></span></label>${piede('Crea il link')}`,
-    async (v, f) => { if (!v.ok) throw new Avviso('Controlla il file e metti la spunta.'); await api('progPubblica', { id: p.id, rev: p.rev, controllato: true, file: await leggiFile(f) }); toast('Link creato: ora puoi preparare la comunicazione per il registro.'); });
+  const carica = (tit, txt, op, x, fatto) => finestra(`<h2>${tit}</h2><p>${txt}</p><label class="l">PDF firmato<input name="file" type="file" accept=".pdf"></label>${PROT()}${piede('Carica')}`, async (v, f) => { const r = await api(op, { id: x.id, rev: x.rev, prot: v.prot, protData: v.protData, file: await leggiFile(f) }); toast(r.avviso || fatto); });
+  function linkForm(p) {
+    finestra(`<h2>Link per le famiglie</h2><p>Il link apre la copia di <b>${esc(p.titolo)}</b> senza firme. Chiunque abbia il link potrà leggerla. Il PDF firmato resta nel Drive riservato.</p><div><button type="button" id="copiaPdf">Scarica la copia e controllala</button></div><label class="opt"><input type="checkbox" name="ok"><span>Ho controllato la copia<small>Non contiene l’elenco degli studenti o i dati della dirigente.</small></span></label>${piede('Crea il link')}`,
+      async v => { if (!v.ok) throw new Avviso('Controlla la copia e metti la spunta.'); await api('progPubblica', { id: p.id, rev: p.rev, controllato: true }); toast('Link creato: ora puoi preparare la comunicazione per il registro.'); });
+    $('#copiaPdf').onclick = () => apriFile('prog', p.id, 'copia');
+  }
 
   function progForm(c, p, da) {
     const nuovo = !p, i = c.inizio > V.oggi ? c.inizio : V.oggi, e = piu(i, 30);
@@ -244,7 +249,7 @@
       <div class="f">${F('Titolo *', 'titolo', p.titolo, 'required maxlength="120"', 'wide')}${F('Dal *', 'inizio', p.inizio, 'type="date" required')}${F('Al *', 'fine', p.fine, 'type="date" required')}${F('Ore totali per studente *', 'ore', p.ore, 'type="number" min="1" max="400" step="0.25" required title="inserisci un numero tra 1 e 400."')}</div>
       <fieldset><legend>Classi *</legend><div class="scelte" id="cl"></div></fieldset>
       <div class="f">${F('Tutor di progetto *', 'tutor', p.tutor, 'required')}${F('Numero di studenti', 'studenti', p.studenti, 'type="number" min="1" max="400" placeholder="Tutta la classe"')}${F('Tutor dell’ente', 'tutorEst', p.tutorEst)}${F('E-mail del tutor dell’ente', 'mailEst', p.mailEst, 'type="email" title="controlla l’indirizzo."')}${F(c.tipo === 'int' ? 'Aula o laboratorio' : 'Sede di svolgimento', 'luogo', p.luogo, '', 'wide')}</div>${piede(nuovo ? 'Crea progetto' : 'Salva')}`,
-      async (v, f) => { const r = await api('progSalva', { ...v, modo: 'classe', classi: new FormData(f).getAll('classi'), id: p.id || '', rev: p.rev, convId: c.id }); sel = c.id; toast(r.avviso || (nuovo ? 'Progetto creato: ora scarica il modello.' : 'Progetto salvato')); });
+      async (v, f) => { const r = await api('progSalva', { ...v, modo: 'classe', classi: new FormData(f).getAll('classi'), id: p.id || '', rev: p.rev, convId: c.id }); sel = c.id; toast(r.avviso || (nuovo ? 'Progetto creato: il documento è pronto nel Drive.' : 'Progetto salvato')); });
     let scelte = new Set(p.classi), as;
     const s = () => { const d = $('[name=inizio]', D).value, a = d ? annoScolastico(d) : V.as; if (a === as) return; as = a; const l = ordina(V.classi).filter(k => k.as === a && !k.archiviata); $('#cl').innerHTML = l.map(k => `<label class="opt"><input type="checkbox" name="classi" value="${k.id}"${scelte.has(k.id) ? ' checked' : ''}><span>${esc(k.nome)}</span></label>`).join('') || `<p class="nota">Nel ${a} non ci sono ancora classi: le inserisce il gruppo FSL o la segreteria.</p>`; };
     D.onchange = s; s();
@@ -255,9 +260,8 @@
       'Con la spunta a questa comunicazione il genitore, o chi ne fa le veci, dichiara: “Ho letto il progetto formativo e autorizzo mio/a figlio/a a partecipare alle attività previste”.',
       'La spunta è necessaria prima dell’inizio delle attività. Gli studenti maggiorenni confermano la propria adesione.'];
     const t = `Oggetto: autorizzazione alla Formazione Scuola-Lavoro, “${p.titolo}”\n\n${L.join('\n\n')}\n\nIl tutor di progetto\n${p.tutor}`;
-    finestra(`<h2>Comunicazione per il registro</h2>${p.link ? '' : '<p class="nota"><b>Manca il link per le famiglie.</b> Crealo dopo aver caricato il progetto con il protocollo, poi pubblica la comunicazione.</p>'}<div class="msg">${esc(t)}</div><div class="row"><button type="button" class="main" id="copia">Copia testo</button><button type="button" id="cw">Scarica in Word</button><button type="button" data-x>Chiudi</button></div><h3>Come pubblicarla</h3><ol><li>Apri il registro Axios e crea una comunicazione per: ${esc(nomi(p))}.</li><li>Incolla il testo.</li><li>Chiedi la spunta dei genitori, e degli studenti se maggiorenni.</li><li>Prima dell’inizio (${it(p.inizio)}) controlla che ci siano tutte le spunte.</li></ol>`);
+    finestra(`<h2>Comunicazione per il registro</h2>${p.link ? '' : '<p class="nota"><b>Manca il link per le famiglie.</b> Crealo dopo aver caricato il progetto con il protocollo, poi pubblica la comunicazione.</p>'}<div class="msg">${esc(t)}</div><div class="row"><button type="button" class="main" id="copia">Copia testo</button><button type="button" data-x>Chiudi</button></div><h3>Come pubblicarla</h3><ol><li>Apri il registro Axios e crea una comunicazione per: ${esc(nomi(p))}.</li><li>Incolla il testo.</li><li>Chiedi la spunta dei genitori, e degli studenti se maggiorenni.</li><li>Prima dell’inizio (${it(p.inizio)}) controlla che ci siano tutte le spunte.</li></ol>`);
     $('#copia').onclick = async () => { try { await navigator.clipboard.writeText(t); $('#copia').textContent = 'Testo copiato'; } catch { $('#err').textContent = 'Copia non riuscita: seleziona il testo e copialo a mano.'; } };
-    $('#cw').onclick = () => word('comunicazione-registro', { ...p, classi: nomi(p), testo1: L[0], testo2: L[1], testo3: L[2], testo4: L[3] }, 'Comunicazione_' + perFile(p.titolo) + '.docx');
   }
   function oreForm(p) {
     const st = p.classi.flatMap(i => { const k = V.classi.find(x => x.id === i); return (k.studenti || []).map(s => ({ ...s, k: k.nome })); }), gia = s => V.ore.find(o => o.progId === p.id && o.studId === s.id)?.ore ?? '';
@@ -285,21 +289,21 @@
       await scarica(new Blob(['\ufeff' + t.map(r => r.map(c).join(';')).join('\r\n')], { type: 'text/csv' }), `Ore_FSL_${k.nome}_${asCartella(k.as)}.csv`);
     } catch (e) { toast(messaggio(e)); }
   }
-  async function apriFile(tipo, id) { try { const r = await api('file', { tipo, id }); await scarica(new Blob([byte(r.b64)], { type: /p7m$/.test(r.nome) ? 'application/pkcs7-mime' : 'application/pdf' }), r.nome); } catch (e) { toast(messaggio(e)); } }
+  async function apriFile(tipo, id, cosa) { try { const r = await api('file', { tipo, id, cosa }); await scarica(new Blob([byte(r.b64)], { type: 'application/pdf' }), r.nome); } catch (e) { toast(messaggio(e)); } }
 
   /* ---------- pulsanti ---------- */
   const A = {
     nuova: () => convForm(null, cerca.trim()), spente() { spente = !spente; lista(); }, finiti() { finiti = !finiti; disegna(); }, indietro() { aperto = false; disegna(); },
     async ricomincia() { FSLDemo.ricomincia(); sel = classe = classeB = null; cerca = ''; await avvia(); toast('Dati di prova ripristinati'); },
-    cWord: c => convWord(c), cModifica: c => convForm(c), cRinnova: c => convForm(null, '', c), cVai(c) { sel = rinnovo(c).id; disegna(); }, cFile: c => apriFile('conv', c.id),
-    cCarica: c => carica('Carica la convenzione', `Il file firmato di <b>${esc(c.codice)}</b>, già protocollato. Resta nel Drive riservato.`, '.pdf,.p7m', 'convCarica', c, 'Convenzione completa'),
+    cDoc: c => apriDoc('conv', c.id), cPdf: c => apriFile('conv', c.id, 'bozza'), cRicrea: c => ricrea('conv', c, c.codice), cModifica: c => convForm(c), cRinnova: c => convForm(null, '', c), cVai(c) { sel = rinnovo(c).id; disegna(); }, cFile: c => apriFile('conv', c.id),
+    cCarica: c => carica('Carica la convenzione definitiva', `Il PDF firmato di <b>${esc(c.codice)}</b>, già protocollato. Resta nel Drive riservato.`, 'convCarica', c, 'Convenzione completa'),
     cElimina: c => chiedi('Elimina convenzione', `Elimini <b>${esc(c.codice)}</b>. Non si può annullare.`, 'Elimina', 'convElimina', { id: c.id, rev: c.rev }, 'Convenzione eliminata'),
     cDisattiva: c => chiedi('Disattiva convenzione', 'Esce dall’elenco e non accetta nuovi progetti. Si può riattivare.', 'Disattiva', 'convDisattiva', { id: c.id, rev: c.rev }, 'Convenzione disattivata'),
     cRiattiva: c => fai('convRiattiva', { id: c.id, rev: c.rev }, 'Convenzione riattivata'),
     cRiapri: c => chiedi('Riapri per correggere', 'La convenzione torna in corso e il protocollo si cancella dal registro. Il file già archiviato resta nel Drive.', 'Riapri', 'convRiapri', { id: c.id, rev: c.rev }, 'Convenzione riaperta'),
     cProroga: c => finestra(`<h2>Proroga di ${esc(c.ente)}</h2><p>Scadenza attuale: ${it(c.fine)}.</p><div class="f">${F('Nuova scadenza *', 'fine', anni(piu(c.fine, 1), 1), `type="date" required min="${piu(c.fine, 1)}" title="deve essere dopo quella attuale."`)}</div>${PROT()}${piede('Registra proroga')}`, async v => { await api('convProroga', { ...v, id: c.id, rev: c.rev }); toast('Proroga registrata'); }),
-    pNuovo: c => progForm(c), pModifica: (c, p) => progForm(c, p), pRipeti: (c, p) => progForm(viva(c), null, p), pWord: (c, p) => progWord(c, p), pReg: (c, p) => comunicazione(c, p), pOre: (c, p) => oreForm(p), pLink: (c, p) => linkForm(p), pFile: (c, p) => apriFile('prog', p.id),
-    pCarica: (c, p) => carica('Carica il progetto formativo', `Il file firmato di <b>${esc(p.titolo)}</b>, già protocollato. Resta nel Drive riservato: il link per le famiglie si crea dopo.`, '.pdf', 'progCarica', p, 'Progetto completo: ora crea il link per le famiglie.'),
+    pNuovo: c => progForm(c), pModifica: (c, p) => progForm(c, p), pRipeti: (c, p) => progForm(viva(c), null, p), pDoc: (c, p) => apriDoc('prog', p.id), pPdf: (c, p) => apriFile('prog', p.id, 'bozza'), pRicrea: (c, p) => ricrea('prog', p, p.titolo), pReg: (c, p) => comunicazione(c, p), pOre: (c, p) => oreForm(p), pLink: (c, p) => linkForm(p), pFile: (c, p) => apriFile('prog', p.id),
+    pCarica: (c, p) => carica('Carica il progetto definitivo', `Il PDF firmato di <b>${esc(p.titolo)}</b>, già protocollato. Resta nel Drive riservato: il link per le famiglie si crea dopo.`, 'progCarica', p, 'Progetto completo: ora crea il link per le famiglie.'),
     pElimina: (c, p) => chiedi('Elimina progetto', `Elimini <b>${esc(p.titolo)}</b>. Non si può annullare.`, 'Elimina', 'progElimina', { id: p.id, rev: p.rev }, 'Progetto eliminato'),
     pRiapri: (c, p) => chiedi('Riapri per correggere', `Il progetto torna in corso e il protocollo si cancella dal registro.${p.link ? ' Il link per le famiglie smette di funzionare.' : ''}`, 'Riapri', 'progRiapri', { id: p.id, rev: p.rev }, 'Progetto riaperto'),
     pRitira: (c, p) => chiedi('Ritira il link', 'Il link già inviato alle famiglie smette di funzionare.', 'Ritira', 'progRitira', { id: p.id, rev: p.rev }, 'Link ritirato'),

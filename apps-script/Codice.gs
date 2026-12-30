@@ -4,8 +4,8 @@
 // ID della cartella (o del Drive condiviso) in cui lavorare. Vuoto = crea "FSL prova" nel Mio Drive di chi esegue prepara().
 var RADICE = '';
 var DOMINIO = 'iisgalvanimi.edu.it';
-var CARTELLE = ['00 Modulistica', '01 Convenzioni', '02 Classi', '03 Riservato', '04 Archivio'];
-var MODELLI = ['convenzione-ministero', 'convenzione-istituto', 'progetto-classe', 'comunicazione-registro'];
+var CARTELLE = ['00 Modulistica', '01 Convenzioni e progetti', '02 Classi', '03 Riservato', '04 Archivio'];
+var MODELLI = ['convenzione-ministero', 'convenzione-istituto', 'progetto-classe'];
 var GIORNI_ACCESSO = 30;
 
 /* ---------- preparazione: si esegue a mano, una volta. Rieseguirla non cancella nulla. ---------- */
@@ -19,8 +19,10 @@ function prepara() {
   }
   if (P.getProperty('RADICE_ID') !== radice.getId()) { P.setProperty('RADICE_ID', radice.getId()); P.deleteProperty('REGISTRO_ID'); }
   if (!P.getProperty('SEGRETO')) P.setProperty('SEGRETO', Utilities.getUuid() + Utilities.getUuid());
+  var prima = radice.getFoldersByName('01 Convenzioni'); if (prima.hasNext()) prima.next().setName(CARTELLE[1]);
   CARTELLE.forEach(function (n) { cartella_(radice, n); });
-  var mod = cartella_(cartella_(radice, '00 Modulistica'), 'Modelli del sito');
+  ['Modificabili', 'Definitivi'].forEach(function (n) { cartella_(cartella_(radice, CARTELLE[1]), n); });
+  cartella_(cartella_(radice, '00 Modulistica'), 'Modelli del sito');
 
   var ris = cartella_(radice, '03 Riservato'), gia = ris.getFilesByName('Registro FSL'), ss;
   if (gia.hasNext()) ss = SpreadsheetApp.openById(gia.next().getId());
@@ -44,7 +46,8 @@ function prepara() {
   if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'archiviaDiNotte'; }))
     ScriptApp.newTrigger('archiviaDiNotte').timeBased().everyDays(1).atHour(3).create();
 
-  MODELLI.forEach(function (m) { if (!mod.getFilesByName(m + '.docx').hasNext()) console.warn('Manca il modello ' + m + '.docx in 00 Modulistica/Modelli del sito'); });
+  // Aprirne uno serve anche a far chiedere ora l'autorizzazione ai documenti.
+  MODELLI.forEach(function (m) { var f = modello_(m); if (f) DocumentApp.openById(f.getId()); else console.warn('Manca il documento Google "' + m + '" in 00 Modulistica/Modelli del sito'); });
   console.log('Pronto. Cartella: ' + radice.getUrl() + '\nRegistro: ' + ss.getUrl());
 }
 function cartella_(dentro, nome) { var f = dentro.getFoldersByName(nome); return f.hasNext() ? f.next() : dentro.createFolder(nome); }
@@ -67,24 +70,20 @@ function rispondi_(q) {
   if (q.op === 'codice') return mandaCodice_(String(q.email || '').trim().toLowerCase());
   if (q.op === 'entra') return entra_(String(q.email || '').trim().toLowerCase(), String(q.codice || ''));
   var email = chiE_(q.gettone);
-  if (q.op === 'modello') {
-    utente_(leggi_(['utenti']).db, email);
-    if (MODELLI.indexOf(q.d && q.d.nome) < 0) no_('Modello sconosciuto.');
-    var f = percorso_(['00 Modulistica', 'Modelli del sito']).getFilesByName(q.d.nome + '.docx');
-    if (!f.hasNext()) no_('Manca il modello “' + q.d.nome + '.docx” nella cartella 00 Modulistica / Modelli del sito.');
-    return { b64: Utilities.base64Encode(f.next().getBlob().getBytes()) };
-  }
   var L = LockService.getScriptLock();
   if (!L.tryLock(25000)) no_('Il servizio è occupato: riprova tra qualche secondo. Nulla è stato modificato.');
   try {
     var stato = leggi_(), u = utente_(stato.db, email), r = FSL.esegui(stato.db, u, q.op, q.d, contesto_());
-    if (['stato', 'file', 'tabella'].indexOf(q.op) < 0) {
+    if (['stato', 'file', 'doc', 'tabella'].indexOf(q.op) < 0) {
       scrivi_(stato);
+      try { (r.testi || []).forEach(function (x) { sostituisci_(x.id, x.da, x.a); }); }
+      catch (x) { console.error(x && x.stack || x); r.avviso = (r.avviso ? r.avviso + ' ' : '') + 'Dati salvati, ma controlla il protocollo della convenzione nei documenti dei progetti: non si è aggiornato da solo.'; }
+      (r.cestina || []).forEach(function (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (x) { console.error(x && x.stack || x); } });
       // Il foglio di classe è una copia: se non si aggiorna, i dati nel Registro sono comunque salvi.
       try { (r.fogli || []).forEach(function (k) { foglioClasse_(stato.db, k); }); (r.sposta || []).forEach(function (k) { spostaClasse_(stato.db, k); }); scrivi_(stato); }
       catch (x) { console.error(x && x.stack || x); r.avviso = (r.avviso ? r.avviso + ' ' : '') + 'Dati salvati, ma la cartella della classe nel Drive non si è aggiornata: si riproverà più tardi.'; }
     }
-    delete r.fogli; delete r.sposta;
+    ['fogli', 'sposta', 'testi', 'cestina'].forEach(function (k) { delete r[k]; });
     return r;
   } finally { L.releaseLock(); }
 }
@@ -179,10 +178,14 @@ function contesto_() {
     id: function () { return Utilities.getUuid().slice(0, 13); },
     archivia: function (f) { return { id: percorso_(f.cartelle).createFile(blob_(f)).getId() }; },
     leggi: function (id) { return Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes()); },
-    contiene: function (b64, t) { return Utilities.newBlob(Utilities.base64Decode(b64)).getDataAsString('ISO-8859-1').indexOf(t) >= 0; },
+    creaDoc: creaDoc_,
+    pdf: function (id) { return Utilities.base64Encode(DriveApp.getFileById(id).getAs('application/pdf').getBytes()); },
+    copiaPdf: function (f) { return percorso_(f.cartelle).createFile(DriveApp.getFileById(f.docId).getAs('application/pdf').setName(f.nome)).getId(); },
+    condividi: function (id, email) { condividi_(DriveApp.getFileById(id), email); return 'https://docs.google.com/document/d/' + id + '/edit?authuser=' + encodeURIComponent(email); },
+    rinominaCartella: function (dentro, da, a) { var f = cerca_(dentro.concat(da)); if (f) f.setName(a); },
     // Il Drive FSL è chiuso all'esterno: la copia pubblica sta in una cartella del Mio Drive di chi ha pubblicato lo script.
     pubblica: function (f) {
-      var file = cartella_(DriveApp.getRootFolder(), RADICE ? 'FSL progetti formativi pubblici' : 'FSL prova progetti pubblici').createFile(blob_({ nome: f.nome, b64: f.b64, est: 'pdf' }));
+      var file = cartella_(DriveApp.getRootFolder(), RADICE ? 'FSL progetti formativi pubblici' : 'FSL prova progetti pubblici').createFile(DriveApp.getFileById(f.id).getBlob().setName(f.nome));
       try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); }
       catch (x) { console.warn('Link pubblico rifiutato: ' + x); file.setTrashed(true); return null; }
       return { id: file.getId(), url: 'https://drive.google.com/file/d/' + file.getId() + '/view' };
@@ -191,7 +194,40 @@ function contesto_() {
     ritira: function (id) { var f = DriveApp.getFileById(id); f.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.VIEW); f.setTrashed(true); }
   };
 }
-function blob_(f) { return Utilities.newBlob(Utilities.base64Decode(f.b64), f.est === 'p7m' ? 'application/pkcs7-mime' : 'application/pdf', f.nome); }
+function blob_(f) { return Utilities.newBlob(Utilities.base64Decode(f.b64), 'application/pdf', f.nome); }
+
+/* ---------- documenti Google: copia del modello con i segnaposto riempiti ---------- */
+function modello_(nome) {
+  var f = percorso_(['00 Modulistica', 'Modelli del sito']).getFilesByName(nome);
+  while (f.hasNext()) { var x = f.next(); if (x.getMimeType() === 'application/vnd.google-apps.document') return x; }
+  return null;
+}
+function creaDoc_(d) {
+  var m = modello_(d.modello) || no_('Manca il modello “' + d.modello + '” nella cartella 00 Modulistica / Modelli del sito: avvisa il gruppo FSL.');
+  var f = m.makeCopy(d.nome, percorso_(d.cartelle));
+  try {
+    var doc = DocumentApp.openById(f.getId()), corpo = doc.getBody(), fatti = {};
+    // {{nome}} vuoto diventa una riga da compilare; {{-nome}} vuoto resta vuoto.
+    (corpo.getText().match(/\{\{-?\w+\}\}/g) || []).forEach(function (s) {
+      if (fatti[s]) return; fatti[s] = true;
+      var v = d.dati[s.replace(/[{}-]/g, '')], vuoto = s[2] === '-' ? '' : '____________________';
+      corpo.replaceText(perRicerca_(s), pulito_(v) || vuoto);
+    });
+    doc.saveAndClose();
+    condividi_(f, d.email);
+  } catch (x) { f.setTrashed(true); throw x; }
+  return f.getId();
+}
+function sostituisci_(id, da, a) { var doc = DocumentApp.openById(id); doc.getBody().replaceText(perRicerca_(da), pulito_(a)); doc.saveAndClose(); }
+function perRicerca_(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+// Nel testo nuovo $ e \ avrebbero un significato speciale, e le graffe sembrerebbero un segnaposto.
+function pulito_(v) { return String(v == null ? '' : v).replace(/[$\\{}]/g, '').trim(); }
+// Google avvisa per e-mail chi riceve l'accesso: succede una sola volta per documento.
+function condividi_(f, email) {
+  email = email.trim().toLowerCase();
+  if (email === Session.getEffectiveUser().getEmail().toLowerCase()) return;
+  if (!f.getEditors().some(function (x) { return x.getEmail().toLowerCase() === email; })) f.addEditor(email);
+}
 
 /* ---------- foglio ore di classe in "02 Classi": copia di sola lettura del Registro ---------- */
 function foglioClasse_(db, classeId) {

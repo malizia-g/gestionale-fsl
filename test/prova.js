@@ -5,16 +5,18 @@ assert.equal(leggi('docs/logica.js'), leggi('apps-script/Logica.gs'), 'Logica.gs
 
 // Ogni servizio Google usato dallo script deve avere la sua autorizzazione nel manifest.
 const permessi = JSON.parse(leggi('apps-script/appsscript.json')).oauthScopes.map(x => x.split('/auth/')[1]), codice = leggi('apps-script/Codice.gs');
-[['DriveApp.', 'drive'], ['SpreadsheetApp.', 'spreadsheets'], ['MailApp.', 'script.send_mail'], ['ScriptApp.', 'script.scriptapp'], ['Session.getEffectiveUser', 'userinfo.email'], ['UrlFetchApp.', 'script.external_request']]
+[['DriveApp.', 'drive'], ['DocumentApp.', 'documents'], ['SpreadsheetApp.', 'spreadsheets'], ['MailApp.', 'script.send_mail'], ['ScriptApp.', 'script.scriptapp'], ['Session.getEffectiveUser', 'userinfo.email'], ['UrlFetchApp.', 'script.external_request']]
   .forEach(([uso, serve]) => assert(!codice.includes(uso) || permessi.includes(serve), 'manca l’autorizzazione ' + serve));
 
 /* Google finto, quanto basta allo script */
 let n = 0, bloccaLink = false; const nodi = {}, posta = [];
 const cart = (nome, su) => { const o = { id: 'd' + n++, nome, su, kids: [], getId: () => o.id, getUrl: () => 'u/' + o.id, isTrashed: () => !!o.cestino,
   getFoldersByName: x => iter(o.kids.filter(k => k.kids && k.nome === x)), getFilesByName: x => iter(o.kids.filter(k => !k.kids && k.nome === x)),
-  createFolder: x => cart(x, o), createFile: b => file(b.nome, b.byte, o), getFiles: () => iter(o.kids.filter(k => !k.kids)), getFolders: () => iter(o.kids.filter(k => k.kids)), setTrashed: x => { o.cestino = x; }, moveTo: d => { o.su.kids.splice(o.su.kids.indexOf(o), 1); d.kids.push(o); o.su = d; } }; nodi[o.id] = o; su?.kids.push(o); return o; };
-const file = (nome, byte, su) => { const o = { id: 'f' + n++, nome, byte, su, acc: 'PRIVATE', getId: () => o.id, isTrashed: () => !!o.cestino, setTrashed: x => { o.cestino = x; }, getBlob: () => ({ getBytes: () => o.byte }),
+  createFolder: x => cart(x, o), setName: x => { o.nome = x; }, createFile: b => file(b.nome, b.byte, o), getFiles: () => iter(o.kids.filter(k => !k.kids)), getFolders: () => iter(o.kids.filter(k => k.kids)), setTrashed: x => { o.cestino = x; }, moveTo: d => { o.su.kids.splice(o.su.kids.indexOf(o), 1); d.kids.push(o); o.su = d; } }; nodi[o.id] = o; su?.kids.push(o); return o; };
+const file = (nome, byte, su) => { const o = { id: 'f' + n++, nome, byte, su, acc: 'PRIVATE', getId: () => o.id, isTrashed: () => !!o.cestino, setTrashed: x => { o.cestino = x; }, getBlob: () => blob(o.byte), getAs: () => blob(u8(Buffer.from('%PDF-1.4 ' + o.testo))),
+  getMimeType: () => o.testo == null ? 'application/pdf' : 'application/vnd.google-apps.document', makeCopy: (x, d) => { const c = file(x, null, d); c.testo = o.testo; return c; }, ed: [], getEditors: () => o.ed.map(e => ({ getEmail: () => e })), addEditor: e => o.ed.push(e),
   setSharing: a => { if (bloccaLink) throw new Error('vietato'); o.acc = a; }, moveTo: d => { o.su.kids.splice(o.su.kids.indexOf(o), 1); d.kids.push(o); o.su = d; } }; nodi[o.id] = o; su.kids.push(o); return o; };
+const blob = byte => { const b = { byte, getBytes: () => byte, setName: x => { b.nome = x; return b; } }; return b; };
 const iter = a => { let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; };
 const root = cart('Mio Drive'), fogli = {};
 const foglio = nome => { let g = [], maxR = 100, maxC = 20; const f = { g: () => g, getName: () => nome, getLastRow: () => g.length, getLastColumn: () => Math.max(0, ...g.map(x => x.length)), getMaxRows: () => maxR, getMaxColumns: () => maxC,
@@ -31,6 +33,7 @@ const G = vm.createContext({ console: { log() {}, warn() {}, error: (...a) => co
   CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
   LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) }, Session: { getEffectiveUser: () => ({ getEmail: () => 'capo@iisgalvanimi.edu.it' }) }, MailApp: { sendEmail: m => posta.push(m) },
   DriveApp: { getFolderById: i => nodi[i], getFileById: i => nodi[i], createFolder: x => cart(x, root), getRootFolder: () => root, Access: { ANYONE_WITH_LINK: 'LINK', PRIVATE: 'PRIVATE' }, Permission: {} },
+  DocumentApp: { openById: i => { const o = nodi[i]; assert(o && !o.cestino && o.testo != null, 'documento non apribile'); return { getBody: () => ({ getText: () => o.testo, replaceText: (r, t) => { o.testo = o.testo.replace(new RegExp(r, 'g'), () => t); } }), saveAndClose() {} }; } },
   SpreadsheetApp: { create: x => { const f = file(x, null, root); return libro(f.id); }, openById: i => fogli[i], flush() {} },
   ContentService: { createTextOutput: t => ({ t, setMimeType() { return this; } }), MimeType: {} },
   Utilities: { DigestAlgorithm: {}, getUuid: () => crypto.randomUUID(), computeDigest: (_, t) => u8(crypto.createHash('sha256').update(t).digest()), computeHmacSha256Signature: (t, k) => u8(crypto.createHmac('sha256', k).update(t).digest()),
@@ -46,7 +49,13 @@ const pdf = t => ({ nome: 'a.pdf', b64: Buffer.from('%PDF-1.4 ' + (t || '')).toS
 const capo = 'capo@iisgalvanimi.edu.it', doc = 'doc@iisgalvanimi.edu.it', altro = 'altro@iisgalvanimi.edu.it', con = 'con@iisgalvanimi.edu.it';
 const F = G.FSL || vm.runInContext('FSL', G), oggi = new Date().toISOString().slice(0, 10), g = k => F.piu(oggi, k);
 
-G.prepara(); G.prepara();
+G.prepara();
+const cerca = (...n) => n.reduce((d, x) => d && d.kids.find(k => k.nome === x && !k.cestino), root.kids.find(k => k.nome === 'FSL prova'));
+const modelli = cerca('00 Modulistica', 'Modelli del sito');
+file('progetto-classe', [1], modelli); // un file con lo stesso nome che non è un documento Google va ignorato
+file('convenzione-istituto', null, modelli).testo = 'Ente {{ente}}, sede {{sede}}, nato il {{natoIl}}, dal {{inizio}}. Firma {{-rapp}}.';
+file('progetto-classe', null, modelli).testo = '{{titolo}} Rif. {{codice}} – Prot. {{prot}} del {{protData}} {{opzA}}A {{opzB}}B {{luogoB}} {{-classi}} {{-tutorEst}}.';
+G.prepara();
 const reg = fogli[props.REGISTRO_ID], tab = t => reg.getSheetByName(t).g();
 assert.equal(root.kids.filter(k => k.nome === 'FSL prova').length, 1); assert.equal(tab('utenti').length, 2, 'prepara() due volte non duplica');
 [[doc, 'Prof. Doc', 'docente'], [altro, 'Prof. Altro', 'docente'], [con, 'Consiglio', 'consulta']].forEach(x => reg.getSheetByName('utenti').appendRow(x));
@@ -71,40 +80,63 @@ assert(tab('studenti').some(x => x.includes('Bianchi')), 'niente formule nel fog
 // convenzione
 const cd = { ente: 'Società Àlfa', tipo: 'int', inizio: (y - 1) + '-09-10', fine: g(700), tutor: 'Prof. Doc', natoA: 'Milano', cfRapp: 'XX' };
 let c = si(doc, 'convSalva', cd).id;
-ko(altro, 'convSalva', { ...cd, ente: 'societa  alfa' }, /Esiste già/); si(altro, 'convSalva', { ...cd, tipo: 'ext' });
+ko(altro, 'convSalva', { ...cd, ente: 'societa  alfa' }, /Esiste già/);
+ko(altro, 'convSalva', { ...cd, tipo: 'ext' }, /Manca il modello “convenzione-ministero”/); assert.equal(tab('convenzioni').length, 2, 'senza modello non si salva nulla');
+file('convenzione-ministero', null, modelli).testo = '{{ente}}'; si(altro, 'convSalva', { ...cd, tipo: 'ext' });
+const cart1 = () => cerca('01 Convenzioni e progetti', 'Modificabili', 'SOCIETA_ALFA_' + (y - 1)), docC = () => cart1().kids.find(k => k.nome === 'Convenzione_SOCIETA_ALFA_' + (y - 1) && !k.cestino);
+assert.equal(docC().testo, `Ente Società Àlfa, sede ____________________, nato il ____________________, dal 10/09/${y - 1}. Firma .`);
+assert.deepEqual(docC().ed, [doc], 'il documento è condiviso con chi lo crea');
 const vC = (m, i) => si(m, 'stato').vista.convenzioni.find(x => x.id === i), vP = (m, i) => si(m, 'stato').vista.progetti.find(x => x.id === i);
 assert.equal(vC(altro, c).cfRapp, undefined); assert.equal(vC(doc, c).cfRapp, 'XX');
 const pd = (cl, extra) => ({ convId: c, modo: 'classe', titolo: 'Orto', tutor: 'Prof. Doc', classi: cl, ore: 30, inizio: y + '-02-01', fine: y + '-03-01', ...extra });
 let p = si(doc, 'progSalva', pd([k3])).id;
 ko(doc, 'progSalva', pd([k3], { modo: 'ind' }), /solo i progetti di classe/);
 ko(doc, 'progSalva', pd([k3], { inizio: oggi, fine: oggi }), /ma il progetto inizia/);
-ko(doc, 'progCarica', { id: p, rev: '1', prot: '12', protData: oggi, file: pdf() }, /convenzione completa/);
+const docP = () => cart1().kids.find(k => /^Progetto_.*_orto$/.test(k.nome) && !k.cestino);
+assert.equal(docP().testo, `Orto Rif. SOCIETA_ALFA_${y - 1} – Prot. [numero] del [data] ☐A ☒B ____________________ 3E .`);
+assert.equal(vP(doc, p).haDoc, true); assert.equal(vP(doc, p).docId, undefined);
+ko(altro, 'doc', { tipo: 'prog', id: p }, /profilo/); ko(con, 'doc', { tipo: 'prog', id: p }, /profilo/); assert.deepEqual(docP().ed, [doc]);
+assert.match(si(capo, 'doc', { tipo: 'prog', id: p }).url, /docs\.google\.com.*authuser=capo%40/); assert.deepEqual(docP().ed, [doc], 'il proprietario non va aggiunto');
+si(doc, 'doc', { tipo: 'prog', id: p }); assert.deepEqual(docP().ed, [doc], 'già condiviso: nessun doppione');
+assert.match(Buffer.from(si(doc, 'file', { tipo: 'prog', id: p, cosa: 'bozza' }).b64, 'base64').toString(), /^%PDF.*Orto/);
+// i dati cambiano solo nel sito finché non si ricrea il documento
+docP().testo += ' scritto a mano';
+assert.match(si(doc, 'progSalva', pd([k3], { id: p, rev: '1', luogo: 'Lab $1 {{x}}' })).avviso, /non cambia da solo/); assert.match(docP().testo, /scritto a mano/);
+ko(altro, 'docCrea', { tipo: 'prog', id: p, rev: '2' }, /profilo/); si(doc, 'docCrea', { tipo: 'prog', id: p, rev: '2' });
+assert.match(docP().testo, /☒B Lab 1 x 3E/); assert.equal(cart1().kids.filter(k => k.cestino).length, 1, 'il vecchio va nel cestino');
+ko(doc, 'progCarica', { id: p, rev: '3', prot: '12', protData: oggi, file: pdf() }, /convenzione completa/);
 ko(altro, 'convCarica', { id: c, rev: '1', prot: '12', protData: oggi, file: pdf() }, /profilo/);
 ko(doc, 'convCarica', { id: c, rev: '9', prot: '12', protData: oggi, file: pdf() }, /Ricarica/);
 ko(doc, 'convCarica', { id: c, rev: '1', prot: '12', protData: oggi, file: { nome: 'a.pdf', b64: 'AAAA' } }, /PDF/);
+ko(doc, 'convCarica', { id: c, rev: '1', prot: '12', protData: oggi, file: { nome: 'a.p7m', b64: 'AAAA' } }, /PAdES/);
 si(doc, 'convCarica', { id: c, rev: '1', prot: '12/u', protData: oggi, file: pdf() });
+assert(docP().testo.includes('Prot. 0000012/U del ' + F.it(oggi) + ' '), 'il protocollo della convenzione entra nel progetto');
+ko(doc, 'doc', { tipo: 'conv', id: c }, /definitivo/);
 ko(altro, 'file', { tipo: 'conv', id: c }, /profilo/); assert(si(doc, 'file', { tipo: 'conv', id: c }).b64);
 
 // progetto, link pubblico
-ko(doc, 'progCarica', { id: p, rev: '1', prot: '0000012/U', protData: oggi, file: pdf() }, /già usato/);
-si(doc, 'progCarica', { id: p, rev: '1', prot: '13', protData: oggi, file: pdf('/ByteRange') });
+ko(doc, 'progCarica', { id: p, rev: '3', prot: '0000012/U', protData: oggi, file: pdf() }, /già usato/);
+si(doc, 'progCarica', { id: p, rev: '3', prot: '13', protData: oggi, file: pdf('/ByteRange') });
 assert.equal(vP(doc, p).link, '', 'il file firmato non diventa pubblico');
 const pub = () => (root.kids.find(k => k.nome === 'FSL prova progetti pubblici')?.kids || []);
-ko(doc, 'progPubblica', { id: p, rev: '2', controllato: true, file: pdf('/ByteRange') }, /codice fiscale/);
-ko(doc, 'progPubblica', { id: p, rev: '2', file: pdf() }, /Conferma/);
-bloccaLink = true; ko(doc, 'progPubblica', { id: p, rev: '2', controllato: true, file: pdf() }, /dominio/); assert(pub().every(f => f.cestino)); bloccaLink = false;
-si(doc, 'progPubblica', { id: p, rev: '2', controllato: true, file: pdf() });
+const defin = () => cerca('01 Convenzioni e progetti', 'Definitivi', 'SOCIETA_ALFA_' + (y - 1)).kids.filter(k => !k.cestino);
+assert.equal(defin().length, 3); assert(defin().every(k => k.nome.endsWith('.pdf')));
+docP().testo += ' aggiunta dopo la firma';
+ko(doc, 'progPubblica', { id: p, rev: '4' }, /Conferma/);
+bloccaLink = true; ko(doc, 'progPubblica', { id: p, rev: '4', controllato: true }, /dominio/); assert(pub().every(f => f.cestino)); bloccaLink = false;
+si(doc, 'progPubblica', { id: p, rev: '4', controllato: true });
+const fam = Buffer.from(pub().at(-1).byte).toString(); assert(fam.includes('Orto') && !fam.includes('ByteRange') && !fam.includes('dopo la firma'), 'alle famiglie va la copia senza firme, ferma al momento del caricamento');
 assert.match(vP(doc, p).link, /drive\.google/); assert.equal(pub().filter(f => f.acc === 'LINK').length, 1);
-si(doc, 'progRitira', { id: p, rev: '3' }); assert(pub().every(f => f.acc === 'PRIVATE' && f.cestino), 'link chiuso');
-const riservati = Object.values(nodi).filter(f => f.byte && !pub().includes(f)); assert.equal(riservati.length, 2); assert(riservati.every(f => f.acc === 'PRIVATE'));
+si(doc, 'progRitira', { id: p, rev: '5' }); assert(pub().every(f => f.acc === 'PRIVATE' && f.cestino), 'link chiuso');
+const riservati = defin(); assert.equal(riservati.length, 3); assert(riservati.every(f => f.acc === 'PRIVATE'));
 
 // ore
 const stu = (m, k) => si(m, 'stato').vista.classi.find(x => x.id === k).studenti;
 assert.equal(stu(altro, k3), undefined, 'nomi solo a chi ha un progetto con la classe');
 const [bi, de, ro, ve] = stu(doc, k3).map(s => s.id);
-ko(doc, 'oreSalva', { id: p, rev: '4', righe: [{ studId: ro, ore: 31 }] }, /tra 0 e 30/);
-si(doc, 'oreSalva', { id: p, rev: '4', righe: [{ studId: ro, ore: '30' }, { studId: ve, ore: '20,5' }, { studId: de, ore: 25 }, { studId: bi, ore: '' }] });
-si(doc, 'progConcludi', { id: p, rev: '5' });
+ko(doc, 'oreSalva', { id: p, rev: '6', righe: [{ studId: ro, ore: 31 }] }, /tra 0 e 30/);
+si(doc, 'oreSalva', { id: p, rev: '6', righe: [{ studId: ro, ore: '30' }, { studId: ve, ore: '20,5' }, { studId: de, ore: 25 }, { studId: bi, ore: '' }] });
+si(doc, 'progConcludi', { id: p, rev: '7' });
 si(capo, 'orePrec', { id: k3, righe: [{ studId: ve, ore: 10 }] });
 assert.equal(stu(doc, k3).find(s => s.id === ve).totale, 30.5);
 
@@ -129,7 +161,13 @@ ko(capo, 'convRiapri', { id: c, rev: vC(capo, c).rev }, /progetti completi/);
 si(capo, 'convProroga', { id: c, rev: vC(capo, c).rev, fine: g(800), prot: '77', protData: oggi });
 const c2 = si(doc, 'convSalva', { ...cd, inizio: oggi, rinnovoDi: c }).id;
 si(doc, 'convCarica', { id: c2, rev: '1', prot: '99', protData: oggi, file: pdf() }); assert.equal(vC(doc, c).attiva, false); assert.equal(vC(doc, c2).attiva, true);
-const ext = si(altro, 'stato').vista.convenzioni.find(x => x.tipo === 'ext'); si(altro, 'convElimina', { id: ext.id, rev: ext.rev }); assert.equal(tab('convenzioni').length, 3);
+const ext = si(altro, 'stato').vista.convenzioni.find(x => x.tipo === 'ext'); 
+// se cambia il nome dell'ente, cartella e riferimento nei progetti lo seguono
+const pe = si(altro, 'progSalva', { ...pd([k3]), convId: ext.id, titolo: 'Visita' }).id;
+si(altro, 'convSalva', { ...cd, tipo: 'ext', ente: 'Beta', id: ext.id, rev: ext.rev });
+const beta = cerca('01 Convenzioni e progetti', 'Modificabili', 'BETA_' + (y - 1)); assert(beta.kids.some(k => k.testo.includes('Rif. BETA_' + (y - 1))));
+si(altro, 'progElimina', { id: pe, rev: '1' }); si(altro, 'convElimina', { id: ext.id, rev: vC(altro, ext.id).rev }); assert(beta.kids.every(k => k.cestino), 'eliminando si cestinano i documenti');
+ assert.equal(tab('convenzioni').length, 3);
 ko(capo, 'constructor', {}, /sconosciuta/); ko(capo, 'hasOwnProperty', {}, /sconosciuta/);
 si(con, 'stato'); assert.equal(si(con, 'stato').vista.ore.length, 0);
 

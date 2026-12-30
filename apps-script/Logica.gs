@@ -4,9 +4,9 @@
 var FSL = (function () {
   var TABELLE = {
     convenzioni: ['id', 'codice', 'ente', 'tipo', 'inizio', 'fine', 'stato', 'prot', 'protData', 'file', 'fileId', 'tutor', 'autore', 'rinnovoDi', 'disattiva',
-      'sede', 'cf', 'ateco', 'merc', 'rapp', 'ruolo', 'natoA', 'natoIl', 'cfRapp', 'progetto', 'rev'],
+      'sede', 'cf', 'ateco', 'merc', 'rapp', 'ruolo', 'natoA', 'natoIl', 'cfRapp', 'progetto', 'rev', 'docId'],
     progetti: ['id', 'convId', 'codice', 'titolo', 'modo', 'classi', 'as', 'studId', 'studenti', 'ore', 'inizio', 'fine', 'tutor', 'autore', 'tutorEst', 'mailEst', 'luogo',
-      'stato', 'prot', 'protData', 'file', 'fileId', 'link', 'pubId', 'concluso', 'rev'],
+      'stato', 'prot', 'protData', 'file', 'fileId', 'link', 'pubId', 'concluso', 'rev', 'docId', 'copiaId'],
     classi: ['id', 'nome', 'as', 'minimo', 'foglioId', 'archiviata', 'ripristinata'],
     studenti: ['id', 'cognome', 'nome', 'orePrec'],
     iscrizioni: ['id', 'studId', 'classeId', 'bocciato'],
@@ -19,6 +19,8 @@ var FSL = (function () {
   var SOLO_CLASSE = true;
   var RUOLI = ['docente', 'gruppo', 'segreteria', 'consulta'];
   var DATI_ENTE = ['sede', 'cf', 'ateco', 'merc', 'rapp', 'ruolo', 'natoA', 'natoIl', 'cfRapp', 'progetto'];
+  // Nel Drive ogni convenzione ha due cartelle con lo stesso codice: una con i documenti Google, una con i PDF definitivi.
+  var MODIFICABILI = ['01 Convenzioni e progetti', 'Modificabili'], DEFINITIVI = ['01 Convenzioni e progetti', 'Definitivi'];
   var DATI_PERSONALI = ['natoA', 'natoIl', 'cfRapp'];
 
   function no(msg) { var e = new Error(msg); e.perUtente = true; throw e; }
@@ -83,12 +85,23 @@ var FSL = (function () {
     return p;
   }
   // Riconosce il tipo dal contenuto, non dal nome del file.
-  function controllaFile(f, soloPdf) {
+  function controllaPdf(f) {
     if (!f || !f.b64) no('Scegli il file da caricare.');
     if (f.b64.length > 14e6) no('Il file supera i 10 MB: riduci la scansione e riprova.');
-    if (f.b64.slice(0, 5) === 'JVBER') return 'pdf';
-    if (!soloPdf && /\.p7m$/i.test(f.nome || '')) return 'p7m';
-    no(soloPdf ? 'Il file deve essere un PDF.' : 'Il file deve essere un PDF, oppure un .p7m con firma digitale.');
+    if (f.b64.slice(0, 5) !== 'JVBER') no('Il definitivo deve essere un PDF.' + (/\.p7m$/i.test(f.nome || '') ? ' Per la firma digitale scegli il formato PDF (PAdES) invece di .p7m.' : ''));
+  }
+
+  /* I documenti Google nascono dal modello: qui si decide quale e con quali dati. */
+  function prot(c) { return 'Prot. ' + (c.prot || '[numero]') + ' del ' + (it(c.protData) || '[data]'); }
+  function docConv(c) {
+    return { modello: c.tipo === 'ext' ? 'convenzione-ministero' : 'convenzione-istituto', cartelle: MODIFICABILI.concat(c.codice), nome: 'Convenzione_' + c.codice,
+      dati: Object.assign({}, c, { natoIl: it(c.natoIl), inizio: it(c.inizio), fine: it(c.fine) }) };
+  }
+  function docProg(db, c, p) {
+    var scuola = c.tipo === 'int', nomi = lista(p.classi).map(function (i) { return trova(db.classi, i, 'La classe').nome; }).join(', ');
+    return { modello: 'progetto-classe', cartelle: MODIFICABILI.concat(c.codice), nome: 'Progetto_' + c.codice + '_' + p.codice + '_' + perFile(p.titolo),
+      dati: Object.assign({}, c, p, { codice: c.codice, classi: nomi, prot: c.prot || '[numero]', protData: it(c.protData) || '[data]', pInizio: it(p.inizio), pFine: it(p.fine),
+        opzA: scuola ? '☐' : '☒', opzB: scuola ? '☒' : '☐', luogoA: scuola ? '' : p.luogo || c.sede, luogoB: scuola ? p.luogo : '' }) };
   }
 
   // Le ore fatte in un anno concluso con la bocciatura restano scritte, ma non entrano nel totale del triennio.
@@ -133,7 +146,8 @@ var FSL = (function () {
       var q = Object.assign({}, p, { classi: lista(p.classi), modifica: puo(p, u), carica: puoCaricare(p, u) }), s;
       if (p.modo === 'ind') { s = db.studenti.find(function (x) { return x.id === p.studId; }); q.stud = s ? s.cognome + ' ' + s.nome : ''; }
       q.oreInserite = db.ore.filter(function (o) { return o.progId === p.id; }).length;
-      delete q.fileId; delete q.pubId;
+      q.haDoc = !!p.docId;
+      ['fileId', 'pubId', 'docId', 'copiaId'].forEach(function (k) { delete q[k]; });
       return q;
     });
     return {
@@ -141,7 +155,8 @@ var FSL = (function () {
       convenzioni: db.convenzioni.map(function (c) {
         var q = Object.assign({}, c, { attiva: attiva(c, oggi), modifica: puo(c, u), carica: puoCaricare(c, u), vedeFile: puoCaricare(c, u) });
         if (!puoCaricare(c, u)) DATI_PERSONALI.forEach(function (k) { delete q[k]; });
-        delete q.fileId;
+        q.haDoc = !!c.docId;
+        delete q.fileId; delete q.docId;
         return q;
       }),
       progetti: progetti,
@@ -163,9 +178,15 @@ var FSL = (function () {
   function esegui(db, u, op, d, ctx) {
     d = d || {};
     var oggi = ctx.oggi, c, p, k, avviso = '', esito = {};
+    var FERMO = 'Dati salvati. Il documento nel Drive non cambia da solo: correggilo lì, oppure usa “Ricrea il documento”.';
+    // esito.testi ed esito.cestina si applicano ai file del Drive dopo aver salvato il Registro.
+    function creaDoc(x, d) { d.email = u.email; if (x.docId) (esito.cestina = esito.cestina || []).push(x.docId); x.docId = ctx.creaDoc(d); }
+    function cambiaTesto(da, a) {
+      esito.testi = db.progetti.filter(function (x) { return x.convId === c.id && x.stato === 'corso' && x.docId; }).map(function (x) { return { id: x.docId, da: da, a: a }; });
+    }
     function log(convId, testo) { db.storico.push({ id: ctx.id(), data: oggi, convId: convId, chi: u.nome, testo: testo }); }
     if (RUOLI.indexOf(u.ruolo) < 0) no('Il tuo profilo non è configurato: chiedi al referente FSL.');
-    if (['stato', 'file', 'tabella'].indexOf(op) < 0) serve(u.ruolo !== 'consulta');
+    if (['stato', 'file', 'doc', 'tabella'].indexOf(op) < 0) serve(u.ruolo !== 'consulta');
 
     var OP = {
       stato: function () {},
@@ -173,7 +194,7 @@ var FSL = (function () {
       convSalva: function () {
         var nuova = !d.id, da = d.rinnovoDi && trova(db.convenzioni, d.rinnovoDi, 'La convenzione da rinnovare');
         serve(u.ruolo === 'docente' || u.ruolo === 'gruppo');
-        if (nuova) c = { id: ctx.id(), stato: 'corso', autore: u.email, rinnovoDi: da ? da.id : '', disattiva: '', prot: '', protData: '', file: '', fileId: '', rev: '0' };
+        if (nuova) c = { id: ctx.id(), stato: 'corso', autore: u.email, rinnovoDi: da ? da.id : '', disattiva: '', prot: '', protData: '', file: '', fileId: '', docId: '', rev: '0' };
         else { c = trova(db.convenzioni, d.id, 'La convenzione'); serve(puo(c, u)); stessaRev(c, d); if (c.stato !== 'corso') no('È già completa: riaprila prima di modificarla.'); }
         var ente = pulisci(d.ente, 90), tutor = pulisci(d.tutor, 80);
         if (!norm(ente)) no('Scrivi il nome dell’ente.');
@@ -188,12 +209,15 @@ var FSL = (function () {
         });
         DATI_ENTE.forEach(function (n) { c[n] = pulisci(d[n]); });
         if (c.natoIl) data(c.natoIl, 'nascita del rappresentante');
-        c.ente = ente; c.tutor = tutor; c.tipo = d.tipo; c.inizio = d.inizio; c.fine = d.fine; c.codice = codiceConv(db, ente, d.inizio, c.id);
+        c.ente = ente; c.tutor = tutor; c.tipo = d.tipo; c.inizio = d.inizio; c.fine = d.fine;
+        var era = c.codice; c.codice = codiceConv(db, ente, d.inizio, c.id);
+        if (era && era !== c.codice) { ctx.rinominaCartella(MODIFICABILI, era, c.codice); cambiaTesto(era, c.codice); }
         tocca(c);
         if (nuova) db.convenzioni.push(c);
         log(c.id, nuova ? (da ? 'Rinnovo di ' + da.codice + ' avviato' : 'Convenzione creata') : 'Dati modificati');
         var as = annoScolastico(oggi), rep = db.repertorio.filter(function (r) { return r.as === as; });
         if (rep.length && !rep.some(function (r) { return norm(r.ente) === norm(ente); })) avviso = ente + ' non è nel repertorio ' + as + ': senti il gruppo FSL prima di procedere.';
+        if (c.docId) avviso = FERMO + (avviso ? ' ' + avviso : ''); else if (c.tipo !== 'ente') creaDoc(c, docConv(c));
         esito.id = c.id;
       },
       convElimina: function () {
@@ -201,16 +225,19 @@ var FSL = (function () {
         if (c.stato !== 'corso') no('Una convenzione completa non si elimina: si disattiva.');
         if (db.progetti.some(function (x) { return x.convId === c.id; })) no('Ci sono progetti collegati: elimina prima quelli.');
         db.convenzioni.splice(db.convenzioni.indexOf(c), 1);
+        if (c.docId) esito.cestina = [c.docId];
         log(c.id, 'Convenzione ' + c.codice + ' eliminata');
       },
       convCarica: function () {
         c = trova(db.convenzioni, d.id, 'La convenzione'); serve(puoCaricare(c, u)); stessaRev(c, d);
         if (c.stato !== 'corso') no('La convenzione è già completa.');
         if (!attiva(c, oggi)) no('La convenzione non è attiva.');
-        var est = controllaFile(d.file), prot = protocollo(db, d, oggi), nome = 'Convenzione_' + c.codice + '_prot-' + prot.replace('/', '-') + '.' + est;
-        var f = ctx.archivia({ cartelle: ['01 Convenzioni', c.codice], nome: nome, b64: d.file.b64, est: est });
-        c.stato = 'completa'; c.prot = prot; c.protData = d.protData; c.file = nome; c.fileId = f.id; tocca(c);
-        log(c.id, 'Convenzione caricata, Prot. ' + prot);
+        controllaPdf(d.file);
+        var pr = protocollo(db, d, oggi), nome = 'Convenzione_' + c.codice + '_prot-' + pr.replace('/', '-') + '.pdf', prima = prot(c);
+        var f = ctx.archivia({ cartelle: DEFINITIVI.concat(c.codice), nome: nome, b64: d.file.b64 });
+        c.stato = 'completa'; c.prot = pr; c.protData = d.protData; c.file = nome; c.fileId = f.id; tocca(c);
+        cambiaTesto(prima, prot(c));
+        log(c.id, 'Convenzione definitiva caricata, Prot. ' + pr);
         var v = c.rinnovoDi && db.convenzioni.find(function (x) { return x.id === c.rinnovoDi; });
         if (v && attiva(v, oggi) && c.inizio <= oggi) { v.disattiva = oggi; tocca(v); log(v.id, 'Sostituita da ' + c.codice); }
       },
@@ -219,7 +246,9 @@ var FSL = (function () {
         if (c.stato !== 'completa') no('La convenzione è già in corso.');
         if (db.progetti.some(function (x) { return x.convId === c.id && x.stato === 'completa'; })) no('Ci sono progetti completi che riportano questo protocollo: riapri prima quelli.');
         log(c.id, 'Riaperta per correzione (era Prot. ' + c.prot + ')');
+        var prima = prot(c);
         c.stato = 'corso'; c.prot = c.protData = c.file = c.fileId = ''; tocca(c);
+        cambiaTesto(prima, prot(c));
       },
       convProroga: function () {
         c = trova(db.convenzioni, d.id, 'La convenzione'); serve(staff(u)); stessaRev(c, d);
@@ -243,7 +272,7 @@ var FSL = (function () {
       progSalva: function () {
         var nuovo = !d.id;
         serve(u.ruolo === 'docente' || u.ruolo === 'gruppo');
-        if (nuovo) p = { id: ctx.id(), convId: d.convId, stato: 'corso', autore: u.email, prot: '', protData: '', file: '', fileId: '', link: '', pubId: '', concluso: '', rev: '0' };
+        if (nuovo) p = { id: ctx.id(), convId: d.convId, stato: 'corso', autore: u.email, prot: '', protData: '', file: '', fileId: '', link: '', pubId: '', concluso: '', docId: '', copiaId: '', rev: '0' };
         else { p = trova(db.progetti, d.id, 'Il progetto'); serve(puo(p, u)); stessaRev(p, d); if (p.stato !== 'corso') no('È già completo: riaprilo prima di modificarlo.'); }
         c = trova(db.convenzioni, p.convId, 'La convenzione');
         if (!attiva(c, oggi)) no('La convenzione non è attiva: serve un rinnovo.');
@@ -276,6 +305,7 @@ var FSL = (function () {
         tocca(p);
         if (nuovo) { p.codice = codiceProg(db, c.id); db.progetti.push(p); }
         log(c.id, 'Progetto ' + p.codice + (p.modo === 'classe' ? ' “' + p.titolo + '”' : ' individuale') + (nuovo ? ' creato' : ' modificato'));
+        if (p.docId) avviso = FERMO; else creaDoc(p, docProg(db, c, p));
         esito.id = p.id;
       },
       progElimina: function () {
@@ -283,6 +313,7 @@ var FSL = (function () {
         if (p.stato !== 'corso') no('Un progetto completo non si elimina: si conclude.');
         if (db.ore.some(function (o) { return o.progId === p.id; })) no('Ci sono ore già inserite per questo progetto.');
         db.progetti.splice(db.progetti.indexOf(p), 1);
+        if (p.docId) esito.cestina = [p.docId];
         log(p.convId, 'Progetto ' + p.codice + ' eliminato');
       },
       progCarica: function () {
@@ -290,26 +321,26 @@ var FSL = (function () {
         c = trova(db.convenzioni, p.convId, 'La convenzione');
         if (p.stato !== 'corso') no('Il progetto è già completo.');
         if (c.stato !== 'completa' || !attiva(c, oggi)) no('Prima serve la convenzione completa e attiva: il progetto ne riporta il protocollo.');
-        var classe = p.modo === 'classe', est = controllaFile(d.file, classe), prot = protocollo(db, d, oggi), as = asCartella(p.as);
-        var nomi = lista(p.classi).map(function (i) { return trova(db.classi, i, 'La classe').nome; }).join('-'), base = p.codice + '_' + as + '_' + perFile(nomi).toUpperCase();
-        var nome = 'Progetto_' + c.codice + '_' + base + '_prot-' + prot.replace('/', '-') + '.' + est;
-        var f = ctx.archivia({
-          cartelle: classe ? ['01 Convenzioni', c.codice, base + '_' + perFile(p.titolo)] : ['03 Riservato', 'Progetti individuali', as, c.codice],
-          nome: nome, b64: d.file.b64, est: est
-        });
-        p.stato = 'completa'; p.prot = prot; p.protData = d.protData; p.file = nome; p.fileId = f.id; tocca(p);
-        log(c.id, 'Progetto ' + p.codice + ' caricato, Prot. ' + prot);
+        controllaPdf(d.file);
+        if (!p.docId) no('Manca il documento modificabile: crealo prima di caricare il definitivo.');
+        var pr = protocollo(db, d, oggi);
+        var nomi = lista(p.classi).map(function (i) { return trova(db.classi, i, 'La classe').nome; }).join('-'), base = 'Progetto_' + c.codice + '_' + p.codice + '_' + asCartella(p.as) + '_' + perFile(nomi).toUpperCase() + '_prot-' + pr.replace('/', '-');
+        var dove = p.modo === 'classe' ? DEFINITIVI.concat(c.codice) : ['03 Riservato', 'Progetti individuali', asCartella(p.as), c.codice];
+        // La copia senza firme si ricava ora dal documento: così resta uguale a quello firmato anche se il documento poi cambia.
+        p.copiaId = ctx.copiaPdf({ docId: p.docId, cartelle: dove, nome: base + '_senza-firme.pdf' });
+        p.fileId = ctx.archivia({ cartelle: dove, nome: base + '.pdf', b64: d.file.b64 }).id;
+        p.stato = 'completa'; p.prot = pr; p.protData = d.protData; p.file = base + '.pdf'; tocca(p);
+        log(c.id, 'Progetto ' + p.codice + ' definitivo caricato, Prot. ' + pr);
       },
-      // La copia per le famiglie è un file a parte, senza firme: la firma digitale contiene il codice fiscale di chi firma.
+      // Alle famiglie va la copia senza firme: la firma digitale contiene il codice fiscale di chi firma.
       progPubblica: function () {
         p = trova(db.progetti, d.id, 'Il progetto'); serve(puoCaricare(p, u)); stessaRev(p, d);
         c = trova(db.convenzioni, p.convId, 'La convenzione');
         if (p.modo !== 'classe') no('Un progetto individuale contiene i dati dello studente: non può avere un link pubblico.');
         if (p.stato !== 'completa' || p.concluso) no('Il link si crea quando il progetto è completo di firme e protocollo.');
-        controllaFile(d.file, true);
+        if (!p.copiaId) no('Manca la copia senza firme: riapri il progetto e ricarica il definitivo.');
         if (d.controllato !== true) no('Conferma di aver controllato il file: chiunque abbia il link potrà leggerlo.');
-        if (ctx.contiene(d.file.b64, '/ByteRange')) no('Questo PDF è firmato digitalmente e la firma contiene il codice fiscale di chi ha firmato. Carica il PDF esportato da Word prima delle firme.');
-        var pub = ctx.pubblica({ nome: 'Progetto_formativo_' + p.codice + '_' + perFile(p.titolo) + '_' + asCartella(p.as) + '.pdf', b64: d.file.b64 });
+        var pub = ctx.pubblica({ nome: 'Progetto_formativo_' + p.codice + '_' + perFile(p.titolo) + '_' + asCartella(p.as) + '.pdf', id: p.copiaId });
         if (!pub) no('Il dominio della scuola non permette link pubblici: allega il PDF alla comunicazione sul registro.');
         if (p.pubId) ctx.ritira(p.pubId);
         p.link = pub.url; p.pubId = pub.id; tocca(p); log(c.id, 'Progetto ' + p.codice + ': creato il link per le famiglie');
@@ -324,7 +355,8 @@ var FSL = (function () {
         if (p.stato !== 'completa' || p.concluso) no('Si riapre solo un progetto completo e non concluso.');
         if (p.pubId) ctx.ritira(p.pubId);
         log(p.convId, 'Progetto ' + p.codice + ' riaperto per correzione (era Prot. ' + p.prot + ')' + (p.pubId ? ', link pubblico ritirato' : ''));
-        p.stato = 'corso'; p.prot = p.protData = p.file = p.fileId = p.link = p.pubId = ''; tocca(p);
+        if (p.copiaId) esito.cestina = [p.copiaId];
+        p.stato = 'corso'; p.prot = p.protData = p.file = p.fileId = p.copiaId = p.link = p.pubId = ''; tocca(p);
       },
       progConcludi: function () {
         p = trova(db.progetti, d.id, 'Il progetto'); serve(puo(p, u)); stessaRev(p, d);
@@ -332,6 +364,24 @@ var FSL = (function () {
         if (p.fine > oggi) no('Le attività finiscono il ' + it(p.fine) + ': si conclude dopo quella data.');
         if (!db.ore.some(function (o) { return o.progId === p.id; })) no('Prima inserisci le ore degli studenti.');
         p.concluso = oggi; tocca(p); log(p.convId, 'Progetto ' + p.codice + ' concluso');
+      },
+
+      // Crea il documento che manca, oppure lo rifà dal modello con i dati attuali (il vecchio va nel cestino).
+      docCrea: function () {
+        var eConv = d.tipo === 'conv', x = eConv ? trova(db.convenzioni, d.id, 'La convenzione') : trova(db.progetti, d.id, 'Il progetto');
+        serve(puo(x, u)); stessaRev(x, d);
+        if (x.stato !== 'corso') no('È già completo: riaprilo prima di rifare il documento.');
+        if (eConv && x.tipo === 'ente') no('L’ente usa la propria convenzione: non c’è un modello da compilare.');
+        c = eConv ? x : trova(db.convenzioni, x.convId, 'La convenzione');
+        creaDoc(x, eConv ? docConv(x) : docProg(db, c, x)); tocca(x);
+        log(c.id, (eConv ? 'Convenzione' : 'Progetto ' + x.codice) + ': documento creato dal modello');
+      },
+      // Dà a chi lo chiede il permesso di modificare il documento, se ne ha diritto, e restituisce l’indirizzo.
+      doc: function () {
+        var x = d.tipo === 'conv' ? trova(db.convenzioni, d.id, 'La convenzione') : trova(db.progetti, d.id, 'Il progetto');
+        serve(puoCaricare(x, u)); if (!x.docId) no('Il documento non c’è ancora.');
+        if (x.stato !== 'corso') no('È già completo: vale il PDF definitivo.');
+        esito = { url: ctx.condividi(x.docId, u.email) };
       },
 
       oreSalva: function () {
@@ -436,11 +486,17 @@ var FSL = (function () {
 
       tabella: function () { serve(vedeClasse(db, d.id, u)); esito.righe = tabellaClasse(db, d.id); },
       file: function () {
-        var x, ok;
+        var x, ok, id;
         if (d.tipo === 'conv') { x = trova(db.convenzioni, d.id, 'La convenzione'); ok = puoCaricare(x, u); }
         else { x = trova(db.progetti, d.id, 'Il progetto'); ok = vedeProgetto(x, u); }
-        serve(ok); if (!x.fileId) no('Non c’è ancora un file caricato.');
-        esito = { nome: x.file, b64: ctx.leggi(x.fileId) };
+        if (d.cosa === 'bozza') {
+          serve(puoCaricare(x, u)); if (!x.docId) no('Il documento non c’è ancora.');
+          c = d.tipo === 'conv' ? x : trova(db.convenzioni, x.convId, 'La convenzione');
+          esito = { nome: (d.tipo === 'conv' ? docConv(c) : docProg(db, c, x)).nome + '_da-firmare.pdf', b64: ctx.pdf(x.docId) }; return;
+        }
+        id = d.cosa === 'copia' ? x.copiaId : x.fileId;
+        serve(ok); if (!id) no('Non c’è ancora un file caricato.');
+        esito = { nome: d.cosa === 'copia' ? 'Copia_senza_firme.pdf' : x.file, b64: ctx.leggi(id) };
       }
     };
     function iscritti(p) {
@@ -472,7 +528,7 @@ var FSL = (function () {
 
     if (!Object.prototype.hasOwnProperty.call(OP, op)) no('Operazione sconosciuta.');
     OP[op]();
-    if (op === 'file' || op === 'tabella') return esito;
+    if (['file', 'doc', 'tabella'].indexOf(op) >= 0) return esito;
     esito.avviso = avviso;
     esito.vista = vista(db, u, oggi);
     return esito;

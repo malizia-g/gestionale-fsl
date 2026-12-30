@@ -13,8 +13,8 @@ Provare in locale: `python3 -m http.server -d docs`, poi aprire http://localhost
 Conviene fare una prima prova con `RADICE` vuoto: lo script crea la cartella "FSL prova" nel tuo Drive e non tocca il Drive FSL.
 
 1. **Script.** Su script.google.com crea un progetto "Gestionale FSL" con l'account della scuola. Nelle impostazioni attiva "Mostra il file manifest appsscript.json". Copia i tre file di `apps-script/`: `Codice.gs`, `Logica.gs`, `appsscript.json`.
-2. **Preparazione.** Esegui la funzione `prepara` e accetta le autorizzazioni. Crea le cinque cartelle, il foglio "Registro FSL" e il controllo notturno per l'archivio; l'indirizzo compare nel registro di esecuzione. Si può rieseguire senza perdere dati.
-3. **Modelli.** Carica i quattro file Word in `00 Modulistica / Modelli del sito`, senza cambiare i nomi. Si possono modificare in Word: basta lasciare i segnaposto tra doppie graffe, come `{{ente}}`. I modelli veri non vanno nel repository, che è pubblico: contengono la polizza e i nomi del gruppo FSL.
+2. **Preparazione.** Esegui la funzione `prepara` e accetta le autorizzazioni. Crea le cartelle, il foglio "Registro FSL" e il controllo notturno per l'archivio; l'indirizzo compare nel registro di esecuzione. Si può rieseguire senza perdere dati.
+3. **Modelli.** In `00 Modulistica / Modelli del sito` metti tre documenti Google: `convenzione-ministero`, `convenzione-istituto`, `progetto-classe`. Si modificano direttamente nel Drive: basta lasciare i segnaposto tra doppie graffe, come `{{ente}}`. Un segnaposto senza dato diventa una riga da compilare; con il trattino, come `{{-ente}}`, resta vuoto. I modelli veri non vanno nel repository, che è pubblico.
 4. **Utenti.** Nel Registro, scheda `utenti`, una riga per persona: e-mail, nome, ruolo.
 5. **Pubblicazione.** Esegui il deployment > Nuovo > Applicazione web. Esegui come: Me. Chi ha accesso: Chiunque. Lo script controlla da solo chi entra. Copia l'indirizzo che finisce con `/exec` in `docs/config.js`.
 6. **Sito.** In GitHub: Settings > Pages > ramo `main`, cartella `/docs`.
@@ -27,16 +27,18 @@ Per passare al Drive condiviso: scrivi il suo ID in `RADICE`, in cima a `Codice.
 |---|---|
 | `docente` | Crea convenzioni e progetti, gestisce i propri, inserisce le ore dei propri. Vede i nomi solo delle classi in cui ha un progetto |
 | `gruppo` | Tutto, comprese classi, bocciati e correzioni |
-| `segreteria` | Carica i file protocollati, registra proroghe, gestisce classi e bocciati |
+| `segreteria` | Apre i documenti in corso, carica i PDF protocollati, registra proroghe, gestisce classi e bocciati |
 | `consulta` | Legge soltanto, senza nomi di studenti |
 
 ## Come funziona
 
 - **Accesso.** Si scrive l'e-mail della scuola e arriva un codice di 6 cifre. L'accesso dura 30 giorni; per toglierlo a qualcuno si cancella la sua riga in `utenti`.
 - **Dirigente.** Nei modelli non compaiono nome, nascita e codice fiscale.
-- **Link per le famiglie.** Il file firmato dai due tutor resta riservato. Per le famiglie si carica una copia senza firme, che finisce in una cartella pubblica del Mio Drive di chi ha pubblicato lo script, perché il Drive FSL è chiuso all'esterno. I PDF con firma digitale vengono rifiutati: la firma contiene il codice fiscale di chi ha firmato. Una firma a penna scansionata invece non viene riconosciuta: per questo si chiede di controllare il file.
+- **Documenti modificabili.** Creando una convenzione o un progetto, lo script copia il modello, lo compila e lo salva in `01 Convenzioni e progetti / Modificabili / ENTE_ANNO`. "Apri il documento" dà il permesso di modifica solo a chi può gestire quella scheda; Google avvisa per e-mail la prima volta. Se poi si cambiano i dati nel sito, il documento resta com'è: si corregge a mano o si usa "Ricrea il documento". Il protocollo della convenzione entra da solo nei progetti ancora in corso.
+- **Definitivi.** Sono solo PDF, in `01 Convenzioni e progetti / Definitivi / ENTE_ANNO`. La firma digitale va fatta in formato PDF (PAdES), non .p7m.
+- **Link per le famiglie.** Il PDF firmato resta riservato. Quando si carica il progetto definitivo, lo script salva anche una copia senza firme ricavata dal documento: è quella che va alle famiglie. Finisce in una cartella pubblica del Mio Drive di chi ha pubblicato lo script, perché il Drive FSL è chiuso all'esterno.
 - **Bocciati.** Le ore dell'anno concluso con la bocciatura restano in archivio e non entrano nel totale. Togliendo la spunta tornano a contare; la nuova classe invece va corretta a mano.
-- **Archivio.** Il 31 luglio tutte le quinte dell'anno passano in archivio da sole: la cartella della classe si sposta da `02 Classi` a `04 Archivio`. Nomi e ore si consultano ancora nel sito, ma non si modificano. Il gruppo può ripristinare una classe: se la data è passata, dopo 30 giorni torna in archivio. Per anticipare c'è "Archivia ora". Convenzioni e progetti firmati restano in `01 Convenzioni`. Si può segnare un bocciato anche dopo l'archiviazione.
+- **Archivio.** Il 31 luglio tutte le quinte dell'anno passano in archivio da sole: la cartella della classe si sposta da `02 Classi` a `04 Archivio`. Nomi e ore si consultano ancora nel sito, ma non si modificano. Il gruppo può ripristinare una classe: se la data è passata, dopo 30 giorni torna in archivio. Per anticipare c'è "Archivia ora". Convenzioni e progetti restano in `01 Convenzioni e progetti`. Si può segnare un bocciato anche dopo l'archiviazione.
 - **Ore.** Il foglio di classe in `02 Classi` è una copia: si corregge dal sito.
 - **Scadenze.** Il promemoria del lunedì al gruppo FSL è spento. Si accende con `attivaAvvisi` e si spegne con `fermaAvvisi`.
 - **Progetti individuali.** Per ora esclusi (`SOLO_CLASSE` in `docs/logica.js`).
