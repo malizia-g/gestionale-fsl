@@ -69,7 +69,12 @@ function no_(msg, esci) { var e = new Error(msg); e.perUtente = true; e.esci = e
 function rispondi_(q) {
   if (q.op === 'codice') return mandaCodice_(String(q.email || '').trim().toLowerCase());
   if (q.op === 'entra') return entra_(String(q.email || '').trim().toLowerCase(), String(q.codice || ''));
+  if (q.op === 'passaggioMetti') return passaggioMetti_(q.d || {});
   var email = chiE_(q.gettone);
+  if (q.op === 'passaggioApri' || q.op === 'passaggioPrendi') {
+    if (utente_(leggi_(['utenti']).db, email).ruolo === 'consulta') no_('Il tuo profilo non permette questa operazione.');
+    return q.op === 'passaggioApri' ? passaggioApri_(email) : passaggioPrendi_(email);
+  }
   var L = LockService.getScriptLock();
   if (!L.tryLock(25000)) no_('Il servizio è occupato: riprova tra qualche secondo. Nulla è stato modificato.');
   try {
@@ -309,6 +314,32 @@ function spostaClasse_(db, classeId) {
 }
 function cerca_(nomi) {
   return nomi.reduce(function (d, n) { var f = d && d.getFoldersByName(n); return f && f.hasNext() ? f.next() : null; }, percorso_([]));
+}
+
+/* ---------- elenchi da Classroom ----------
+   Li legge una seconda applicazione (cartella apps-script-classroom) con l'account del docente che la apre. Qui arrivano
+   con un codice usa e getta, restano dieci minuti nella memoria temporanea e li può ritirare solo chi ha chiesto il codice. */
+function passaggioApri_(email) {
+  var p = Utilities.getUuid(); CacheService.getScriptCache().put('p:' + p, email, 1800);
+  return { passaggio: p };
+}
+function passaggioMetti_(d) {
+  var C = CacheService.getScriptCache(), p = String(d.passaggio || ''), email = /^[\w-]{36}$/.test(p) && C.get('p:' + p);
+  if (!email) no_('Il collegamento è scaduto: torna al gestionale e premi di nuovo “Prendi da Classroom”.');
+  var corsi = (Array.isArray(d.corsi) ? d.corsi : []).slice(0, 40).map(function (c) {
+    return { nome: String(c.nome || '').slice(0, 120), sezione: String(c.sezione || '').slice(0, 60), studenti: (c.studenti || []).slice(0, 400).map(function (s) { return { cognome: String(s.cognome || '').slice(0, 60), nome: String(s.nome || '').slice(0, 60) }; }) };
+  });
+  var t = Utilities.base64Encode(Utilities.newBlob(JSON.stringify(corsi)).getBytes());
+  if (!corsi.length) no_('Scegli almeno un corso.');
+  if (t.length > 95000) no_('Troppi studenti in una volta: scegli meno corsi.');
+  C.put('d:' + email, t, 600); C.remove('p:' + p);
+  return {};
+}
+function passaggioPrendi_(email) {
+  var C = CacheService.getScriptCache(), t = C.get('d:' + email);
+  if (!t) no_('Non è arrivato nessun elenco da Classroom, oppure è scaduto: ripeti l’operazione.');
+  C.remove('d:' + email);
+  return { corsi: JSON.parse(Utilities.newBlob(Utilities.base64Decode(t)).getDataAsString('UTF-8')) };
 }
 
 /* ---------- promemoria scadenze: spento finché qualcuno non esegue attivaAvvisi() ---------- */

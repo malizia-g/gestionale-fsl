@@ -42,11 +42,22 @@ Di partenza entra solo chi è nella scheda `utenti`. Con `apriAiDocenti` entrano
 - **Definitivi.** Sono solo PDF, in `01 Convenzioni e progetti / Definitivi / ENTE_ANNO`. La firma digitale va fatta in formato PDF (PAdES), non .p7m.
 - **Link per le famiglie.** Il PDF firmato resta riservato. Quando si carica il progetto definitivo, lo script salva anche una copia senza firme ricavata dal documento: è quella che va alle famiglie. Finisce in una cartella pubblica del Mio Drive di chi ha pubblicato lo script, perché il Drive FSL è chiuso all'esterno.
 - **Importare le classi.** In "Classi e ore", "Importa classi": si incolla l'elenco copiato dal registro o da un foglio, oppure si sceglie un CSV, anche con più classi insieme. Si tengono solo classe, cognome e nome. Prima di salvare c'è un'anteprima da correggere; chi è già presente non viene duplicato. Dopo un'importazione grande, i fogli ore nel Drive si completano di notte. Una classe senza progetti si può eliminare.
+- **Classroom.** "Prendi da Classroom" apre una seconda applicazione, che gira con l'account di chi la usa e legge solo i suoi corsi. L'elenco torna al gestionale con un codice usa e getta e si controlla prima di salvare. Possono importare anche i docenti; se più docenti importano la stessa classe, chi c'è già non viene duplicato.
 - **Bocciati.** Le ore dell'anno concluso con la bocciatura restano in archivio e non entrano nel totale. Togliendo la spunta tornano a contare; la nuova classe invece va corretta a mano.
 - **Archivio.** Il 31 luglio tutte le quinte dell'anno passano in archivio da sole: la cartella della classe si sposta da `02 Classi` a `04 Archivio`. Nomi e ore si consultano ancora nel sito, ma non si modificano. Il gruppo può ripristinare una classe: se la data è passata, dopo 30 giorni torna in archivio. Per anticipare c'è "Archivia ora". Convenzioni e progetti restano in `01 Convenzioni e progetti`. Si può segnare un bocciato anche dopo l'archiviazione.
 - **Ore.** Il foglio di classe in `02 Classi` è una copia: si corregge dal sito.
 - **Scadenze.** Il promemoria del lunedì al gruppo FSL è spento. Si accende con `attivaAvvisi` e si spegne con `fermaAvvisi`.
 - **Progetti individuali.** Per ora esclusi (`SOLO_CLASSE` in `docs/logica.js`).
+
+## Collegare Classroom
+
+È un secondo progetto Apps Script, separato perché chi lo apre autorizzi solo la lettura dei propri corsi e non il Drive.
+
+1. Crea il progetto "FSL Classroom" con i tre file di `apps-script-classroom/`.
+2. Esegui il deployment > Applicazione web. Esegui come: Utente che accede all'applicazione web. Chi ha accesso: Tutti in IIS Galvani.
+3. Copia l'indirizzo `/exec` in `CLASSROOM_URL`, dentro `docs/config.js`.
+
+Ogni docente autorizza una volta sola. Se la scuola blocca le applicazioni non approvate, l'amministratore deve consentire quella.
 
 ## Modificare le regole
 

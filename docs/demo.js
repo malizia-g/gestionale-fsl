@@ -48,9 +48,7 @@ window.FSLDemo = (function () {
   if (!db?.convenzioni) db = seme();
 
   const ctx = () => ({
-    oggi: oggi(), id, classroom: true,
-    corsi: () => [{ id: 'c1', nome: 'TPSIT 4G', sezione: '' }, { id: 'c2', nome: 'Informatica', sezione: '3G' }, { id: 'c3', nome: 'Dipartimento', sezione: '' }],
-    corsoStudenti: i => ({ c1: [['Abate', 'Nora'], ['Costa', 'Dino']], c2: [['Leoni', 'Eva'], ['Zani', 'Ugo']] }[i] || []).map(([cognome, nome]) => ({ cognome, nome })),
+    oggi: oggi(), id,
     archivia: f => { const i = id(); file[i] = f.b64; return { id: i }; },
     pubblica: () => { const i = id(); return { id: i, url: 'https://drive.google.com/file/d/ESEMPIO_' + i + '/view' }; },
     ritira() {}, rinominaCartella() {},
@@ -59,8 +57,9 @@ window.FSLDemo = (function () {
     condividi: () => no('Nei dati di prova non c’è un Drive. Nel gestionale qui si apre il documento Google già compilato.'),
     leggi: i => { if (!file[i]) no('Nei dati di prova questo file è solo un esempio e non si apre.'); return file[i]; }
   });
+  const corso = (nome, sezione, l) => ({ nome, sezione, studenti: l.map(x => ({ cognome: x.split(';')[0], nome: x.split(';')[1] })) });
   return {
-    UTENTI,
+    UTENTI, CORSI: [corso('TPSIT 4G', '', ['Abate;Nora', 'costa,;dino']), corso('Informatica', '3G', ['Leoni;Eva', 'Zani;Ugo'])],
     ricomincia() { db = seme(); salva(); },
     async chiama(op, d, email) {
       const copia = structuredClone(db);

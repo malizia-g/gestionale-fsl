@@ -2,7 +2,7 @@
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt() + ';');
   const { it, piu, norm, annoScolastico, asCartella } = FSL;
-  const URL_API = window.FSL_CONFIG?.API_URL || '', PROVA = !URL_API, GETTONE = 'fsl-accesso';
+  const URL_API = window.FSL_CONFIG?.API_URL || '', CLASSROOM = window.FSL_CONFIG?.CLASSROOM_URL || '', PROVA = !URL_API, GETTONE = 'fsl-accesso';
   const TIPI = {
     ext: ['Esterna', 'Gli studenti vanno presso l’ente. Modello ministeriale.'],
     int: ['A scuola', 'L’ente viene al Galvani. Modello d’istituto.'],
@@ -86,7 +86,7 @@
   async function avvia() {
     if (!PROVA && !ls.get(GETTONE)) return ingresso();
     $('#app').innerHTML = '<p class="uno">Carico i dati…</p>';
-    try { await api('stato'); disegna(); } catch (e) { if (!$('.entra')) $('#app').innerHTML = `<p class="uno err">${esc(messaggio(e))}</p>`; }
+    try { await api('stato'); if (location.hash === '#classroom' && V.utente.ruolo !== 'consulta') await daClassroom(); else disegna(); } catch (e) { if (!$('.entra')) $('#app').innerHTML = `<p class="uno err">${esc(messaggio(e))}</p>`; }
   }
 
   /* ---------- pagine ---------- */
@@ -164,7 +164,7 @@
       t = `${k.archiviata ? `<p class="nota"><b>In archivio dal ${it(k.archiviata)}.</b> Nomi e ore si consultano, ma non si modificano.</p>` : ''}<div class="row">${k.archiviata ? (V.utente.ruolo === 'gruppo' ? '<button data-a="kRipristina">Ripristina per correggere</button>' : '') : staff() ? '<button data-a="kModifica">Aggiungi studenti o modifica</button><button data-a="kPrec">Ore anni precedenti</button>' + (+k.nome[0] < 5 ? '<button data-a="kPassa">Passa all’anno dopo</button>' : '<button data-a="kArchivia">Archivia ora</button>') + (V.progetti.some(p => p.classi.includes(k.id)) ? '' : '<button class="txt" data-a="kElimina">Elimina classe</button>') : ''}${s.length ? '<button data-a="kCsv">Scarica per Excel</button>' : ''}</div>
       ${s.length ? `<div class="tab"><table><thead><tr><th>Studente</th><th class="n">Anni precedenti</th><th class="n">Totale triennio</th><th class="n">Mancano a ${esc(k.minimo)}</th><th></th></tr></thead><tbody>${s.map(x => `<tr><td>${esc(x.cognome)} ${esc(x.nome)}</td><td class="n">${n(x.orePrec)}</td><td class="n">${n(x.totale)}</td><td class="n">${n(Math.max(0, k.minimo - x.totale))}</td><td class="dim">${x.bocciato ? 'Bocciato' : x.escluse ? n(x.escluse) + ' ore non conteggiate' : ''}${staff() && !k.archiviata && !x.oreClasse ? ` <button class="txt" data-togli="${x.id}" aria-label="Togli ${esc(x.cognome)} ${esc(x.nome)}">Togli</button>` : ''}</td></tr>`).join('')}</tbody></table></div><p class="dim">“Anni precedenti” sono le ore fatte prima del gestionale.</p>` : '<p class="nota">Non ci sono ancora studenti.</p>'}`;
     } else if (k) t = `<p class="nota">${k.quanti} studenti. Vedi nomi e ore delle classi in cui hai un progetto.</p>`;
-    $('#app').innerHTML = `<section class="uno"><div class="capo" style="margin-top:0"><h2>Classi e ore</h2>${staff() ? '<div class="row"><button class="main" data-a="kImporta">Importa classi</button><button data-a="kNuova">Nuova classe</button></div>' : ''}</div>${l.length ? bottoni(l, classe, 'k') : '<p class="nota">Non ci sono ancora classi: le inserisce il gruppo FSL o la segreteria.</p>'}${chiuse ? `<button class="txt" data-a="archivio">${archivio ? 'Nascondi' : 'Mostra'} archivio (${chiuse})</button>` : ''}${t}</section>`;
+    $('#app').innerHTML = `<section class="uno"><div class="capo" style="margin-top:0"><h2>Classi e ore</h2>${staff() || scrive() ? `<div class="row"><button class="main" data-a="kImporta">Importa classi</button>${staff() ? '<button data-a="kNuova">Nuova classe</button>' : ''}</div>` : ''}</div>${l.length ? bottoni(l, classe, 'k') : '<p class="nota">Non ci sono ancora classi: importale da Classroom o dal registro.</p>'}${chiuse ? `<button class="txt" data-a="archivio">${archivio ? 'Nascondi' : 'Mostra'} archivio (${chiuse})</button>` : ''}${t}</section>`;
   }
   const n = x => String(x).replace('.', ',');
 
@@ -251,7 +251,7 @@
       <div class="f">${F('Tutor di progetto *', 'tutor', p.tutor, 'required')}${F('Numero di studenti', 'studenti', p.studenti, 'type="number" min="1" max="400" placeholder="Tutta la classe"')}${F('Tutor dell’ente', 'tutorEst', p.tutorEst)}${F('E-mail del tutor dell’ente', 'mailEst', p.mailEst, 'type="email" title="controlla l’indirizzo."')}${F(c.tipo === 'int' ? 'Aula o laboratorio' : 'Sede di svolgimento', 'luogo', p.luogo, '', 'wide')}</div>${piede(nuovo ? 'Crea progetto' : 'Salva')}`,
       async (v, f) => { const r = await api('progSalva', { ...v, modo: 'classe', classi: new FormData(f).getAll('classi'), id: p.id || '', rev: p.rev, convId: c.id }); sel = c.id; toast(r.avviso || (nuovo ? 'Progetto creato: il documento è pronto nel Drive.' : 'Progetto salvato')); });
     let scelte = new Set(p.classi), as;
-    const s = () => { const d = $('[name=inizio]', D).value, a = d ? annoScolastico(d) : V.as; if (a === as) return; as = a; const l = ordina(V.classi).filter(k => k.as === a && !k.archiviata); $('#cl').innerHTML = l.map(k => `<label class="opt"><input type="checkbox" name="classi" value="${k.id}"${scelte.has(k.id) ? ' checked' : ''}><span>${esc(k.nome)}</span></label>`).join('') || `<p class="nota">Nel ${a} non ci sono ancora classi: le inserisce il gruppo FSL o la segreteria.</p>`; };
+    const s = () => { const d = $('[name=inizio]', D).value, a = d ? annoScolastico(d) : V.as; if (a === as) return; as = a; const l = ordina(V.classi).filter(k => k.as === a && !k.archiviata); $('#cl').innerHTML = l.map(k => `<label class="opt"><input type="checkbox" name="classi" value="${k.id}"${scelte.has(k.id) ? ' checked' : ''}><span>${esc(k.nome)}</span></label>`).join('') || `<p class="nota">Nel ${a} non ci sono ancora classi: importale da “Classi e ore”.</p>`; };
     D.onchange = s; s();
   }
   function comunicazione(c, p) {
@@ -274,10 +274,11 @@
       async v => { const r = await api('classeSalva', { ...v, id: k?.id || '' }); classe = r.id; toast(r.avviso || 'Classe salvata'); });
   }
   /* Importazione: prima si raccoglie l'elenco (testo, file o Classroom), poi si controlla in anteprima, infine si salva. */
+  const campiAnno = () => F('Anno scolastico *', 'as', V.as, 'required pattern="\\d{4}/\\d{4}" title="scrivilo così: 2026/2027."') + F('Ore minime nel triennio *', 'minimo', 150, 'type="number" min="0" max="400" required');
   function importaForm() {
     finestra(`<h2>Importa classi</h2><p>Copia l’elenco dal registro o da un foglio e incollalo qui. Vanno bene anche più classi insieme.</p>
-      <div class="f">${F('Anno scolastico *', 'as', V.as, 'required pattern="\\d{4}/\\d{4}" title="scrivilo così: 2026/2027."')}${F('Ore minime nel triennio *', 'minimo', 150, 'type="number" min="0" max="400" required')}</div>
-      ${V.classroom ? '<div><button type="button" id="room">Prendi da Classroom</button></div>' : ''}
+      <div class="f">${campiAnno()}</div>
+      ${PROVA || CLASSROOM ? '<div><button type="button" id="room">Prendi da Classroom</button></div>' : ''}
       <label class="l">Elenco<textarea name="testo" rows="8" placeholder="Classe&#9;Cognome&#9;Nome&#10;4E&#9;Rossi&#9;Anna&#10;4F&#9;De Luca&#9;Marco"></textarea></label>
       <label class="l">Oppure un file CSV<input type="file" id="csvf" accept=".csv,.txt,.tsv"></label>
       <div class="f">${F('Classe, se non è scritta nell’elenco', 'classe', '', 'maxlength="5" placeholder="4E"')}</div>
@@ -294,28 +295,39 @@
       try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { t = new TextDecoder('windows-1252').decode(buf); }
       $('[name=testo]', D).value = t;
     };
-    $('#room')?.addEventListener('click', () => { const v = Object.fromEntries(new FormData(D.firstChild)); corsiForm(v.as, v.minimo); });
+    $('#room')?.addEventListener('click', vaiAClassroom);
   }
   // Il nome del corso spesso contiene la classe: “TPSIT 4E”, “4 E Informatica”.
   const classeDaCorso = c => FSL.siglaClasse(c.sezione) || FSL.siglaClasse((/(?:^|[^\dA-Za-z])([1-5]\s*[ª°^]?\s*[A-Z]{1,3}(?![A-Za-z\d]))/.exec(c.nome) || [])[1]);
-  async function corsiForm(as, minimo) {
-    $('#err').textContent = ''; $('#room').disabled = true;
-    let corsi;
-    try { corsi = (await api('corsi')).corsi; }
-    catch (e) { if ($('#room')) { $('#room').disabled = false; $('#err').textContent = messaggio(e); } return; }
-    finestra(`<h2>Corsi di Classroom</h2><p>Sono i corsi attivi dell’account che gestisce il sito. Scegli quelli da importare e controlla la classe.</p>
-      ${corsi.length ? `<div class="tab"><table><thead><tr><th>Corso</th><th>Classe</th></tr></thead><tbody>${corsi.map(c => `<tr data-c="${esc(c.id)}"><td><label><input type="checkbox"> ${esc(c.nome)}${c.sezione ? ' <span class="dim">' + esc(c.sezione) + '</span>' : ''}</label></td><td><input data-cl value="${esc(classeDaCorso(c))}" maxlength="5" placeholder="4E" aria-label="Classe di ${esc(c.nome)}"></td></tr>`).join('')}</tbody></table></div>${piede('Leggi gli studenti')}` : '<p class="nota">Non ci sono corsi attivi.</p><div class="row"><button type="button" data-x>Chiudi</button></div>'}`,
+  // Ogni docente legge i propri corsi con il proprio account, in una pagina a parte che poi riporta qui.
+  async function vaiAClassroom() {
+    $('#room').disabled = true;
+    try {
+      if (PROVA) return corsiForm(FSLDemo.CORSI);
+      const { passaggio } = await api('passaggioApri');
+      location.href = CLASSROOM + '?passaggio=' + passaggio;
+    } catch (e) { if ($('#room')) { $('#room').disabled = false; $('#err').textContent = messaggio(e); } }
+  }
+  async function daClassroom() {
+    history.replaceState(null, '', location.pathname + location.search);
+    sez = 'classi'; disegna();
+    try { corsiForm((await api('passaggioPrendi')).corsi); } catch (e) { toast(messaggio(e)); }
+  }
+  function corsiForm(corsi) {
+    finestra(`<h2>Corsi di Classroom</h2><p>Controlla a quale classe corrisponde ogni corso. Nel passaggio dopo vedi gli studenti.</p><div class="f">${campiAnno()}</div>
+      <div class="tab"><table><thead><tr><th>Corso</th><th class="n">Studenti</th><th>Classe</th></tr></thead><tbody>${corsi.map((c, i) => `<tr data-c="${i}"><td>${esc(c.nome)}${c.sezione ? ' <span class="dim">' + esc(c.sezione) + '</span>' : ''}</td><td class="n">${c.studenti.length}</td><td><input data-cl value="${esc(classeDaCorso(c))}" maxlength="5" placeholder="4E" aria-label="Classe di ${esc(c.nome)}"></td></tr>`).join('')}</tbody></table></div>${piede('Continua')}`,
       async (v, f) => {
-        const scelti = $$('[data-c]', f).filter(r => $('[type=checkbox]', r).checked), righe = [];
-        if (!scelti.length) throw new Avviso('Scegli almeno un corso.');
-        for (const r of scelti) {
-          const classe = FSL.siglaClasse($('[data-cl]', r).value);
-          for (const s of (await api('corsoStudenti', { id: r.dataset.c })).studenti)
-            if (!righe.some(x => x.classe === classe && norm(x.cognome + ' ' + x.nome) === norm(s.cognome + ' ' + s.nome))) righe.push({ ...s, classe, dubbio: !s.cognome || !s.nome });
-        }
-        if (!righe.length) throw new Avviso('Nei corsi scelti non ci sono studenti.');
+        const righe = [];
+        $$('[data-c]', f).forEach(r => {
+          const c = corsi[r.dataset.c], classe = FSL.siglaClasse($('[data-cl]', r).value);
+          if (!classe) throw new Avviso(`Scrivi la classe di “${c.nome}”, per esempio 4E.`);
+          c.studenti.map(s => ({ classe, cognome: FSL.maiuscole(s.cognome), nome: FSL.maiuscole(s.nome) })).forEach(s => {
+            if (!righe.some(x => x.classe === classe && norm(x.cognome + ' ' + x.nome) === norm(s.cognome + ' ' + s.nome))) righe.push({ ...s, dubbio: !s.cognome || !s.nome });
+          });
+        });
+        if (!righe.length) throw new Avviso('In questi corsi non ci sono studenti.');
         righe.sort((a, b) => a.classe.localeCompare(b.classe) || a.cognome.localeCompare(b.cognome, 'it'));
-        anteprima(righe, as, minimo);
+        anteprima(righe, v.as, v.minimo);
       });
   }
   function anteprima(righe, as, minimo) {

@@ -39,7 +39,7 @@ const G = vm.createContext({ console: { log() {}, warn() {}, error: (...a) => co
   ContentService: { createTextOutput: t => ({ t, setMimeType() { return this; } }), MimeType: {} },
   Utilities: { DigestAlgorithm: {}, getUuid: () => crypto.randomUUID(), computeDigest: (_, t) => u8(crypto.createHash('sha256').update(t).digest()), computeHmacSha256Signature: (t, k) => u8(crypto.createHmac('sha256', k).update(t).digest()),
     base64Encode: b => Buffer.from(b).toString('base64'), base64Decode: t => u8(Buffer.from(t, 'base64')), base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), base64DecodeWebSafe: t => u8(Buffer.from(t, 'base64url')),
-    newBlob: (b, _, nome) => ({ nome, byte: b, getDataAsString: c => Buffer.from(b).toString(c ? 'latin1' : 'utf8') }), formatDate: (d, _, f) => f === 'yyyy-MM-dd' ? d.toISOString().slice(0, 10) : 'ora' } });
+    newBlob: (b, _, nome) => ({ nome, byte: b, getBytes: () => u8(Buffer.from(b)), getDataAsString: c => Buffer.from(b).toString('utf8') }), formatDate: (d, _, f) => f === 'yyyy-MM-dd' ? d.toISOString().slice(0, 10) : 'ora' } });
 vm.runInContext(leggi('apps-script/Logica.gs') + leggi('apps-script/Codice.gs'), G);
 
 const manda = q => JSON.parse(G.doPost({ postData: { contents: JSON.stringify(q) } }).t);
@@ -98,7 +98,7 @@ assert.equal(L('4E\nRossi Anna\n2) Verdi Luca\nClasse 4F\nBianchi, Ugo'), '4E|Ro
 assert.equal(L('1\tRossi\tAnna\t4E\tM\t12/03/2009\n2\tNeri\tUgo\t4 F INF\tM'), '4E|Rossi|Anna| 4F|Neri|Ugo|');
 assert.equal(L('Cognome Alunno;Nome Alunno;Cognome genitore;Classe\nRossi;Anna;Neri;3ªE'), '3E|Rossi|Anna|'); assert.equal(L('1 Neri Ugo', '3E'), '3E|Neri|Ugo|');
 const imp = (righe, x) => ({ as, minimo: 150, righe: righe.map(([classe, cognome, nome]) => ({ classe, cognome, nome })), ...x });
-ko(doc, 'importa', imp([['2G', 'Uno', 'Ada']]), /profilo/); ko(capo, 'importa', imp([]), /nessuno/);
+ko(con, 'importa', imp([['2G', 'Uno', 'Ada']]), /profilo/); ko(capo, 'importa', imp([]), /nessuno/);
 const primaImp = tab('studenti').length;
 ko(capo, 'importa', imp([['2G', 'Uno', 'Ada'], ['', 'Due', 'Ugo']]), /Riga 2 .*classe/); assert.equal(tab('studenti').length, primaImp, 'errore a metà: niente è stato scritto');
 const gruppi = ['2G', '2H', '2I', '2L'].flatMap(x => [[x, 'Uno' + x, 'Ada'], [x, 'Due' + x, 'Ugo']]);
@@ -108,7 +108,18 @@ assert.match(ancora, /Importato uno studente, già presenti: 1\./); assert.match
 const cl2 = () => tab('classi').filter(x => /^2/.test(x[1])), vuoti = () => cl2().filter(x => !x[tab('classi')[0].indexOf('foglioId')]).length;
 assert.equal(vuoti(), 1, 'al massimo tre fogli subito'); G.archiviaDiNotte(); assert.equal(vuoti(), 0, 'gli altri di notte');
 ko(doc, 'classeElimina', { id: cl2()[0][0] }, /profilo/); cl2().map(x => x[0]).forEach(id => si(capo, 'classeElimina', { id })); assert.equal(cl2().length, 0); assert.equal(tab('studenti').length, primaImp, 'gli studenti della classe eliminata vanno via');
-ko(capo, 'corsi', {}, /profilo/);
+const stu = (m, k) => si(m, 'stato').vista.classi.find(x => x.id === k).studenti;
+// un docente importa una classe che c'è già: nomi scritti diversamente non fanno doppioni
+si(doc, 'importa', imp([['2M', 'Rossi', 'Anna Maria'], ['2M', 'Rossi', 'Anna'], ['2M', 'De Luca', 'Ugo']])); const c2m = cl2()[0][0]; assert.equal(stu(capo, c2m).length, 3, 'nello stesso elenco restano distinti');
+assert.match(si(altro, 'importa', imp([['2M', 'Anna', 'Rossi'], ['2M', 'de luca', 'ugo mario'], ['2M', 'Rossi', 'Ada']])).avviso, /Importato uno studente, già presenti: 2/);
+assert.equal(stu(doc, c2m), undefined, 'importare non dà accesso ai nomi'); assert(tab('storico').some(x => x[3] === 'Prof. Altro' && /Importati 1 studenti in 2M/.test(x[4])));
+si(capo, 'classeElimina', { id: c2m });
+// passaggio degli elenchi da Classroom
+const passa = si(doc, 'passaggioApri').passaggio, corsi = [{ nome: 'TPSIT 4G', sezione: '', studenti: [{ cognome: 'Cantù', nome: 'Lia', altro: 'x' }] }];
+ko(con, 'passaggioApri', {}, /profilo/); ko(doc, 'passaggioPrendi', {}, /Non è arrivato/);
+assert.match(manda({ op: 'passaggioMetti', d: { passaggio: 'x'.repeat(36), corsi } }).errore, /scaduto/); assert(manda({ op: 'passaggioMetti', d: { passaggio: passa, corsi } }).ok);
+assert.match(manda({ op: 'passaggioMetti', d: { passaggio: passa, corsi } }).errore, /scaduto/, 'il codice vale una volta'); ko(altro, 'passaggioPrendi', {}, /Non è arrivato/);
+assert.equal(JSON.stringify(si(doc, 'passaggioPrendi').corsi), '[{"nome":"TPSIT 4G","sezione":"","studenti":[{"cognome":"Cantù","nome":"Lia"}]}]'); ko(doc, 'passaggioPrendi', {}, /Non è arrivato/);
 
 // convenzione
 const cd = { ente: 'Società Àlfa', tipo: 'int', inizio: (y - 1) + '-09-10', fine: g(700), tutor: 'Prof. Doc', natoA: 'Milano', cfRapp: 'XX' };
@@ -164,7 +175,6 @@ si(doc, 'progRitira', { id: p, rev: '5' }); assert(pub().every(f => f.acc === 'P
 const riservati = defin(); assert.equal(riservati.length, 3); assert(riservati.every(f => f.acc === 'PRIVATE'));
 
 // ore
-const stu = (m, k) => si(m, 'stato').vista.classi.find(x => x.id === k).studenti;
 assert.equal(stu(altro, k3), undefined, 'nomi solo a chi ha un progetto con la classe');
 const [bi, de, ro, ve] = stu(doc, k3).map(s => s.id);
 ko(doc, 'oreSalva', { id: p, rev: '6', righe: [{ studId: ro, ore: 31 }] }, /tra 0 e 30/);

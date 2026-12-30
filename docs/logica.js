@@ -17,7 +17,7 @@ var FSL = (function () {
   };
   // Per ora solo la procedura di classe. Con false si riaccendono i progetti individuali (vanno aggiunti modello e scelta nel sito).
   var SOLO_CLASSE = true;
-  var SOLA_LETTURA = ['stato', 'file', 'doc', 'tabella', 'corsi', 'corsoStudenti'];
+  var SOLA_LETTURA = ['stato', 'file', 'doc', 'tabella'];
   var RUOLI = ['docente', 'gruppo', 'segreteria', 'consulta'];
   var DATI_ENTE = ['sede', 'cf', 'ateco', 'merc', 'rapp', 'ruolo', 'natoA', 'natoIl', 'cfRapp', 'progetto'];
   // Nel Drive ogni convenzione ha due cartelle con lo stesso codice: una con i documenti Google, una con i PDF definitivi.
@@ -111,8 +111,10 @@ var FSL = (function () {
     var m = /^(?:CLASSE\s+)?([1-5])(?:[ª°º^]?([A-Z]{1,4})|[^A-Z0-9]+([A-Z]{1,3}))(?![A-Z0-9])/.exec(String(s || '').toUpperCase().trim());
     return m ? m[1] + (m[2] || m[3]) : '';
   }
+  // “ROSSI”, “rossi” e “rossi,” diventano “Rossi”; se maiuscole e minuscole ci sono già, si lasciano.
   function maiuscole(s) {
-    if (s !== s.toUpperCase()) return s;
+    s = String(s || '').replace(/[\s,;.]+$/, '');
+    if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
     return s.toLowerCase().replace(/(^|[\s'’-])(\S)/g, function (_, a, b) { return a + b.toUpperCase(); });
   }
   // Divide "Cognome Nome". Con più di due parole il punto di taglio è un'ipotesi: dubbio = da controllare.
@@ -128,6 +130,12 @@ var FSL = (function () {
       }
     }
     return { cognome: maiuscole(p.slice(0, k).join(' ')), nome: maiuscole(p.slice(k).join(' ')), dubbio: dubbio };
+  }
+  // Stessa persona scritta in modo diverso: “Anna Rossi” e “Rossi Anna Maria”. Servono almeno due parole in comune e nessuna in contrasto.
+  function simili(a, b) {
+    a = norm(a).split(/[^a-z]+/).filter(Boolean); b = norm(b).split(/[^a-z]+/).filter(Boolean);
+    var corto = a.length < b.length ? a : b, lungo = corto === a ? b : a;
+    return corto.length > 1 && corto.every(function (x) { return lungo.indexOf(x) >= 0; });
   }
   function celle(testo) {
     var sep = testo.indexOf('\t') >= 0 ? '\t' : testo.indexOf(';') >= 0 ? ';' : ',', righe = [], r = [], c = '', dentro = false;
@@ -492,8 +500,7 @@ var FSL = (function () {
       },
       // Più classi in una volta, dopo l'anteprima nel sito. Chi c'è già non viene duplicato, neppure con nome e cognome scambiati.
       importa: function () {
-        serve(staff(u));
-        var as = d.as || '', righe = d.righe || [], min = String(Math.round(numero(d.minimo, 0, 400, 'Ore minime'))), nuovi = 0, nuove = 0, gia = 0, ripresi = [], altrove = [], toccate = [];
+        var prima = {}, as = d.as || '', righe = d.righe || [], min = String(Math.round(numero(d.minimo, 0, 400, 'Ore minime'))), nuovi = 0, nuove = 0, gia = 0, ripresi = [], altrove = [], toccate = [];
         if (!/^\d{4}\/\d{4}$/.test(as) || +as.slice(5) !== +as.slice(0, 4) + 1) no('L’anno scolastico va scritto così: 2026/2027.');
         if (!righe.length) no('Non c’è nessuno studente da importare.');
         if (righe.length > 2000) no('Sono più di 2000 studenti: importa metà classi per volta.');
@@ -504,8 +511,10 @@ var FSL = (function () {
           var k = db.classi.find(function (x) { return x.nome === nome && x.as === as; });
           if (!k) { k = { id: ctx.id(), nome: nome, as: as, minimo: min, foglioId: '', archiviata: '', ripristinata: '' }; db.classi.push(k); nuove++; }
           aperta(k);
+          prima[k.id] = prima[k.id] || studentiDi(db, k.id);
           var a = norm(cog + '|' + nom), b = norm(nom + '|' + cog), stesso = function (s) { var c = norm(s.cognome + '|' + s.nome); return c === a || c === b; };
-          if (studentiDi(db, k.id).some(stesso)) { gia++; return; }
+          // Con chi era già in classe basta che il nome sia simile: il registro e Classroom spesso lo scrivono in modo diverso.
+          if (studentiDi(db, k.id).some(stesso) || prima[k.id].some(function (s) { return simili(s.cognome + ' ' + s.nome, cog + ' ' + nom); })) { gia++; return; }
           var altra = db.iscrizioni.find(function (x) { return db.studenti.some(function (s) { return s.id === x.studId && stesso(s); }) && db.classi.some(function (z) { return z.id === x.classeId && z.as === as; }); });
           if (altra) { altrove.push(cog + ' ' + nom + ' (' + trova(db.classi, altra.classeId, 'La classe').nome + ')'); return; }
           if (iscrivi(k, cog, nom)) ripresi.push(cog + ' ' + nom); else nuovi++;
@@ -517,7 +526,7 @@ var FSL = (function () {
         avviso = (fatti === 1 ? 'Importato uno studente' : 'Importati ' + fatti + ' studenti') + (nuove === 1 ? ', creata una classe' : nuove ? ', create ' + nuove + ' classi' : '') + (gia ? ', già presenti: ' + gia : '') + '.' +
           (ripresi.length ? ' Ripresi con le ore già fatte: ' + elenco(ripresi) + '.' : '') +
           (altrove.length ? ' Non importati perché già in un’altra classe del ' + as + ': ' + elenco(altrove) + '. Se è un’omonimia, aggiungili dalla classe.' : '');
-        if (toccate.length) esito.id = toccate[0].id;
+        if (toccate.length) { esito.id = toccate[0].id; log('', 'Importati ' + fatti + ' studenti in ' + toccate.map(function (k) { return k.nome; }).join(', ') + ' ' + as); }
       },
       // Solo per le classi inserite per errore: con progetti od ore non si elimina nulla.
       classeElimina: function () {
@@ -529,8 +538,6 @@ var FSL = (function () {
         db.classi.splice(db.classi.indexOf(k), 1);
         if (k.foglioId) esito.cestina = [k.foglioId];
       },
-      corsi: function () { serve(staff(u) && ctx.classroom); esito = { corsi: ctx.corsi() }; },
-      corsoStudenti: function () { serve(staff(u) && ctx.classroom); esito = { studenti: ctx.corsoStudenti(String(d.id || '')) }; },
 
       classeTogli: function () {
         serve(staff(u)); k = aperta(trova(db.classi, d.id, 'La classe'));
@@ -651,7 +658,7 @@ var FSL = (function () {
     OP[op]();
     if (op !== 'stato' && SOLA_LETTURA.indexOf(op) >= 0) return esito;
     esito.avviso = avviso;
-    esito.vista = vista(db, u, oggi); esito.vista.classroom = staff(u) && !!ctx.classroom;
+    esito.vista = vista(db, u, oggi);
     return esito;
   }
 
@@ -669,5 +676,5 @@ var FSL = (function () {
     return righe;
   }
 
-  return { SOLA_LETTURA: SOLA_LETTURA, leggiElenco: leggiElenco, dividiNome: dividiNome, siglaClasse: siglaClasse, TABELLE: TABELLE, RUOLI: RUOLI, esegui: esegui, archiviaQuinte: archiviaQuinte, tabellaClasse: tabellaClasse, norm: norm, it: it, piu: piu, annoScolastico: annoScolastico, asCartella: asCartella, attiva: attiva, perFile: perFile };
+  return { maiuscole: maiuscole, SOLA_LETTURA: SOLA_LETTURA, leggiElenco: leggiElenco, dividiNome: dividiNome, siglaClasse: siglaClasse, TABELLE: TABELLE, RUOLI: RUOLI, esegui: esegui, archiviaQuinte: archiviaQuinte, tabellaClasse: tabellaClasse, norm: norm, it: it, piu: piu, annoScolastico: annoScolastico, asCartella: asCartella, attiva: attiva, perFile: perFile };
 })();
