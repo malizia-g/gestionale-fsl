@@ -80,7 +80,7 @@ assert.equal(si(con, 'stato').vista.utente.ruolo, 'consulta', 'la scheda utenti 
 assert.equal(chiede('studente.uno@iisgalvanimi.edu.it'), 0, 'chi non è nel gruppo resta fuori');
 gruppo = null; assert(si(doc, 'stato'), 'se il gruppo non si legge, chi è nella scheda entra lo stesso');
 Object.keys(cache).filter(k => k.startsWith('g:')).forEach(k => delete cache[k]); assert(manda({ op: 'stato', gettone: gett[bruni] }).esci, 'fuori dal gruppo: accesso chiuso');
-G.chiudiAiDocenti();
+G.chiudiAiDocenti(); assert.equal(G.nomeDa_('rossi.anna.maria@x'), 'Anna Maria Rossi');
 
 // classi
 const as = F.annoScolastico(oggi), y = +as.slice(0, 4), scorso = (y - 1) + '/' + y;

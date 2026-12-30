@@ -122,9 +122,10 @@ function nelGruppo_(email) {
     return ok;
   } catch (x) { console.error('Gruppo docenti non leggibile: ' + x); return false; }
 }
-// Gli indirizzi della scuola sono cognome.nome.
+// Gli indirizzi della scuola sono cognome.nome, o cognome.nome.secondonome.
 function nomeDa_(email) {
-  return email.split('@')[0].split('.').reverse().map(function (p) { return p.charAt(0).toUpperCase() + p.slice(1); }).join(' ');
+  var p = email.split('@')[0].split('.');
+  return p.slice(1).concat(p[0]).map(function (p) { return p.charAt(0).toUpperCase() + p.slice(1); }).join(' ');
 }
 
 /* ---------- accesso: codice via e-mail, poi un gettone firmato ---------- */
