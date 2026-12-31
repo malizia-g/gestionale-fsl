@@ -96,7 +96,17 @@ var FSL = (function () {
   function prot(c) { return 'Prot. ' + (c.prot || '[numero]') + ' del ' + (it(c.protData) || '[data]'); }
   function docConv(c) {
     return { modello: c.tipo === 'ext' ? 'convenzione-ministero' : 'convenzione-istituto', cartelle: MODIFICABILI.concat(c.codice), nome: 'Convenzione_' + c.codice,
-      dati: Object.assign({}, c, { natoIl: it(c.natoIl), inizio: it(c.inizio), fine: it(c.fine) }) };
+      dati: Object.assign({}, c, { natoIl: it(c.natoIl), inizio: it(c.inizio), fine: it(c.fine),
+        // “In qualità di” serve solo se firma qualcuno che non è il legale rappresentante.
+        qualita: c.ruolo && !/legale rappresentante/i.test(c.ruolo) ? ', in qualità di ' + c.ruolo : '' }) };
+  }
+  // Righe ancora vuote nel documento da firmare. Luogo, data e firme restano fuori dal conto.
+  function daCompletare(tipo, testo) {
+    var m = tipo === 'conv' ? /^[\s\S]*?(?=SI CONVIENE QUANTO SEGUE)/.exec(testo) : /DESCRIZIONE DEL PROGETTO[\s\S]*?(?=CLASSI, CALENDARIO)/.exec(testo);
+    var n = ((m ? m[0] : '').match(/_{10,}/g) || []).length;
+    if (!n) return '';
+    return tipo === 'conv' ? 'Nel documento ' + (n === 1 ? 'manca ancora un dato' : 'mancano ancora ' + n + ' dati') + ' dell’ente: completalo prima della firma.'
+      : 'Nel documento ci sono ancora righe vuote in descrizione o attività: completalo prima della firma.';
   }
   function docProg(db, c, p) {
     var scuola = c.tipo === 'int', nomi = lista(p.classi).map(function (i) { return trova(db.classi, i, 'La classe').nome; }).join(', ');
@@ -615,7 +625,7 @@ var FSL = (function () {
         if (d.cosa === 'bozza') {
           serve(puoCaricare(x, u)); if (!x.docId) no('Il documento non c’è ancora.');
           c = d.tipo === 'conv' ? x : trova(db.convenzioni, x.convId, 'La convenzione');
-          esito = { nome: (d.tipo === 'conv' ? docConv(c) : docProg(db, c, x)).nome + '_da-firmare.pdf', b64: ctx.pdf(x.docId) }; return;
+          esito = { nome: (d.tipo === 'conv' ? docConv(c) : docProg(db, c, x)).nome + '_da-firmare.pdf', b64: ctx.pdf(x.docId), avviso: daCompletare(d.tipo, ctx.testo(x.docId)) }; return;
         }
         id = d.cosa === 'copia' ? x.copiaId : x.fileId;
         serve(ok); if (!id) no('Non c’è ancora un file caricato.');

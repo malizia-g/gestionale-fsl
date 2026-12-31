@@ -221,6 +221,7 @@ function contesto_() {
     archivia: function (f) { return { id: percorso_(f.cartelle).createFile(blob_(f)).getId() }; },
     leggi: function (id) { return Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes()); },
     creaDoc: creaDoc_,
+    testo: function (id) { return DocumentApp.openById(id).getBody().getText(); },
     pdf: function (id) { return Utilities.base64Encode(DriveApp.getFileById(id).getAs('application/pdf').getBytes()); },
     copiaPdf: function (f) { return percorso_(f.cartelle).createFile(DriveApp.getFileById(f.docId).getAs('application/pdf').setName(f.nome)).getId(); },
     condividi: function (id, email) { condividi_(DriveApp.getFileById(id), email); return 'https://docs.google.com/document/d/' + id + '/edit?authuser=' + encodeURIComponent(email); },

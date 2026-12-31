@@ -126,7 +126,10 @@ const cd = { ente: 'Società Àlfa', tipo: 'int', inizio: (y - 1) + '-09-10', fi
 let c = si(doc, 'convSalva', cd).id;
 ko(altro, 'convSalva', { ...cd, ente: 'societa  alfa' }, /Esiste già/);
 ko(altro, 'convSalva', { ...cd, tipo: 'ext' }, /Manca il modello “convenzione-ministero”/); assert.equal(tab('convenzioni').length, 2, 'senza modello non si salva nulla');
-file('convenzione-ministero', null, modelli).testo = '{{ente}}'; si(altro, 'convSalva', { ...cd, tipo: 'ext' });
+file('convenzione-ministero', null, modelli).testo = '{{ente}}, {{rapp}}{{-qualita}} SI CONVIENE QUANTO SEGUE luogo ____________________'; const est = si(altro, 'convSalva', { ...cd, tipo: 'ext' }).id;
+assert.match(si(altro, 'file', { tipo: 'conv', id: est, cosa: 'bozza' }).avviso, /manca ancora un dato/);
+const testoConv = x => { const i = si(altro, 'convSalva', { ...cd, tipo: 'ext', ente: 'Ente ' + x.ruolo, rapp: 'Ada Neri', ...x }).id, r = si(altro, 'file', { tipo: 'conv', id: i, cosa: 'bozza' }), rev = si(altro, 'stato').vista.convenzioni.find(y => y.id === i).rev; assert.equal(r.avviso, ''); si(altro, 'convElimina', { id: i, rev }); return Buffer.from(r.b64, 'base64').toString(); };
+assert.match(testoConv({ ruolo: 'Direttore' }), /Ada Neri, in qualità di Direttore SI/); assert.match(testoConv({ ruolo: 'Legale rappresentante' }), /Ada Neri SI/); assert.match(testoConv({ ruolo: '' }), /Ada Neri SI/);
 const cart1 = () => cerca('01 Convenzioni e progetti', 'Modificabili', 'SOCIETA_ALFA_' + (y - 1)), docC = () => cart1().kids.find(k => k.nome === 'Convenzione_SOCIETA_ALFA_' + (y - 1) && !k.cestino);
 assert.equal(docC().testo, `Ente Società Àlfa, sede ____________________, nato il ____________________, dal 10/09/${y - 1}. Firma .`);
 assert.deepEqual(docC().ed, [doc], 'il documento è condiviso con chi lo crea');

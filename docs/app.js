@@ -6,7 +6,7 @@
   const TIPI = {
     ext: ['Esterna', 'Gli studenti vanno presso l’ente. Modello ministeriale.'],
     int: ['A scuola', 'L’ente viene al Galvani. Modello d’istituto.'],
-    ente: ['Modello dell’ente', 'L’ente, ad esempio un’università, usa la propria convenzione.']
+    ente: ['Modello dell’ente', 'L’ente vuole la sua convenzione, ad esempio un’università. Qui si carica quella firmata.']
   };
   const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* senza memoria si rientra ogni volta */ } } };
   let V = null, sez = 'conv', sel = null, aperto = false, cerca = '', spente = false, finiti = false, classe = null, classeB = null, archivio = false;
@@ -219,7 +219,7 @@
     finestra(`<h2>${da ? 'Rinnova convenzione' : nuova ? 'Nuova convenzione' : 'Modifica dati'}</h2>${da ? `<p>Prende il posto di <b>${esc(da.codice)}</b>, valida fino al ${it(da.fine)}. I dati sono già riportati: controllali.</p>` : ''}
       <fieldset><legend>Tipo di convenzione</legend>${Object.entries(TIPI).map(([k, v]) => `<label class="opt"><input type="radio" name="tipo" value="${k}"${c.tipo === k ? ' checked' : ''}><span>${v[0]}<small>${v[1]}</small></span></label>`).join('')}</fieldset>
       <div class="f">${F('Nome dell’ente *', 'ente', c.ente, 'required maxlength="90"', 'wide')}${F('Data inizio *', 'inizio', c.inizio, 'type="date" required')}<label>Durata<select name="dur">${['Annuale', 'Biennale', 'Triennale'].map((t, i) => `<option value="${i + 1}"${dur === i + 1 ? ' selected' : ''}>${t}`).join('')}<option value="x"${dur === 'x' ? ' selected' : ''}>Altra data di fine</select></label><span id="fx">${F('Data fine', 'fine', c.fine, 'type="date"')}</span>${F('Tutor di progetto *', 'tutor', c.tutor, 'required')}</div>
-      <fieldset id="dati"><legend>Dati dell’ente per il modello</legend><small>Facoltativi: quelli che mancano restano righe da compilare a mano.</small><div class="f">${F('Sede legale', 'sede', c.sede, '', 'wide')}${F('Codice fiscale o partita IVA', 'cf', c.cf)}${F('Codice ATECO', 'ateco', c.ateco)}${F('Categoria merceologica', 'merc', c.merc)}${F('Legale rappresentante', 'rapp', c.rapp)}${F('In qualità di', 'ruolo', c.ruolo)}${F('Nato/a a', 'natoA', c.natoA)}${F('Nato/a il', 'natoIl', c.natoIl, 'type="date"')}${F('Codice fiscale del rappresentante', 'cfRapp', c.cfRapp)}<span id="pj">${F('Progetto previsto a scuola', 'progetto', c.progetto)}</span></div></fieldset>${piede(da ? 'Avvia rinnovo' : nuova ? 'Crea convenzione' : 'Salva')}`,
+      <fieldset id="dati"><legend>Dati dell’ente per il modello</legend><small>Se qualcosa manca puoi creare lo stesso la convenzione. Lo aggiungi dopo nel documento online, prima della firma.</small><div class="f">${F('Sede legale', 'sede', c.sede, '', 'wide')}${F('Codice fiscale o partita IVA', 'cf', c.cf)}${F('Codice ATECO', 'ateco', c.ateco)}${F('Categoria merceologica', 'merc', c.merc)}${F('Rappresentante che firma', 'rapp', c.rapp)}${F('Ruolo, solo se non è il legale rappresentante', 'ruolo', c.ruolo)}${F('Nato/a a', 'natoA', c.natoA)}${F('Nato/a il', 'natoIl', c.natoIl, 'type="date"')}${F('Codice fiscale del rappresentante', 'cfRapp', c.cfRapp)}<span id="pj">${F('Progetto previsto a scuola', 'progetto', c.progetto)}</span></div></fieldset>${piede(da ? 'Avvia rinnovo' : nuova ? 'Crea convenzione' : 'Salva')}`,
       async v => {
         const r = await api('convSalva', { ...v, fine: v.dur === 'x' ? v.fine : anni(v.inizio, +v.dur), id: c.id || '', rev: c.rev, rinnovoDi: da?.id || '' });
         sel = r.id; aperto = true; cerca = ''; toast(r.avviso || (nuova ? 'Convenzione in corso: il documento è pronto nel Drive.' : 'Dati salvati'));
@@ -361,7 +361,7 @@
       await scarica(new Blob(['\ufeff' + t.map(r => r.map(c).join(';')).join('\r\n')], { type: 'text/csv' }), `Ore_FSL_${k.nome}_${asCartella(k.as)}.csv`);
     } catch (e) { toast(messaggio(e)); }
   }
-  async function apriFile(tipo, id, cosa) { try { const r = await api('file', { tipo, id, cosa }); await scarica(new Blob([byte(r.b64)], { type: 'application/pdf' }), r.nome); } catch (e) { toast(messaggio(e)); } }
+  async function apriFile(tipo, id, cosa) { try { const r = await api('file', { tipo, id, cosa }); await scarica(new Blob([byte(r.b64)], { type: 'application/pdf' }), r.nome); if (r.avviso) toast(r.avviso); } catch (e) { toast(messaggio(e)); } }
 
   /* ---------- pulsanti ---------- */
   const A = {
