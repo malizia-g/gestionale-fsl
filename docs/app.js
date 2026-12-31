@@ -236,7 +236,7 @@
   }
   const carica = (tit, txt, op, x, fatto) => finestra(`<h2>${tit}</h2><p>${txt}</p><label class="l">PDF firmato<input name="file" type="file" accept=".pdf"></label>${PROT()}${piede('Carica')}`, async (v, f) => { const r = await api(op, { id: x.id, rev: x.rev, prot: v.prot, protData: v.protData, file: await leggiFile(f) }); toast(r.avviso || fatto); });
   function linkForm(p) {
-    finestra(`<h2>Link per le famiglie</h2><p>Il link apre la copia di <b>${esc(p.titolo)}</b> senza firme. Chiunque abbia il link potrà leggerla. Il PDF firmato resta nel Drive riservato.</p><div><button type="button" id="copiaPdf">Scarica la copia e controllala</button></div><label class="opt"><input type="checkbox" name="ok"><span>Ho controllato la copia<small>Non contiene l’elenco degli studenti o i dati della dirigente.</small></span></label>${piede('Crea il link')}`,
+    finestra(`<h2>Link per le famiglie</h2><p>Il link apre la copia di <b>${esc(p.titolo)}</b> senza firme. Chiunque abbia il link potrà leggerla. Il PDF firmato resta nel Drive riservato.</p><div><button type="button" id="copiaPdf">Scarica la copia e controllala</button></div><label class="opt"><input type="checkbox" name="ok"><span>Ho controllato la copia<small>Non contiene l’elenco degli studenti, codici fiscali di persone o dati di nascita.</small></span></label>${piede('Crea il link')}`,
       async v => { if (!v.ok) throw new Avviso('Controlla la copia e metti la spunta.'); await api('progPubblica', { id: p.id, rev: p.rev, controllato: true }); toast('Link creato: ora puoi preparare la comunicazione per il registro.'); });
     $('#copiaPdf').onclick = () => apriFile('prog', p.id, 'copia');
   }
