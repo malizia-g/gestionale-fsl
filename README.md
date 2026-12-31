@@ -54,10 +54,10 @@ Di partenza entra solo chi è nella scheda `utenti`. Con `apriAiDocenti` entrano
 È un secondo progetto Apps Script, separato perché chi lo apre autorizzi solo la lettura dei propri corsi e non il Drive.
 
 1. Crea il progetto "FSL Classroom" con i tre file di `apps-script-classroom/`.
-2. Esegui il deployment > Applicazione web. Esegui come: Utente che accede all'applicazione web. Chi ha accesso: Tutti in IIS Galvani.
+2. Nell’editor: Esegui il deployment > Nuovo deployment > Applicazione web. Esegui come: Utente che accede all'applicazione web. Chi ha accesso: Tutti in IIS Galvani.
 3. Copia l'indirizzo `/exec` in `CLASSROOM_URL`, dentro `docs/config.js`.
 
-Ogni docente autorizza una volta sola. Se la scuola blocca le applicazioni non approvate, l'amministratore deve consentire quella.
+Ogni docente autorizza una volta sola. Se la scuola blocca le applicazioni non approvate, l’amministratore deve consentirla, o attivare "Trust internal apps" nella console Google.
 
 ## Modificare le regole
 
